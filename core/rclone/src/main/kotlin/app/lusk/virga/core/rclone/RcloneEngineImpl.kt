@@ -668,7 +668,9 @@ class RcloneEngineImpl @Inject constructor(
      * every other file and continued. For a copy/backup ([tolerateFileErrors] true) a
      * non-fatal file-level error (`core/stats.fatalError == false`) is a PARTIAL SUCCESS:
      * return the terminal stats (carrying `errors = N`) so the worker can summarise rather
-     * than fail the whole run. A fatal abort, or a delete-mirror ([tolerateFileErrors]
+     * than fail the whole run, but only if the job did real work (something transferred or
+     * at least one file checked) and stats show `errors > 0`; a copy that failed before
+     * touching any file (unreachable server, 401, missing remote or source) throws. A fatal abort, or a delete-mirror ([tolerateFileErrors]
      * false), still throws. `core/stats` is fetched only on the success or tolerate paths,
      * so a mirror failure pays no extra round-trip before throwing.
      */
@@ -683,8 +685,11 @@ class RcloneEngineImpl @Inject constructor(
         // scope its per-file failure query (core/transferred) to THIS run.
         if (success) return statsFor(d, group).copy(statsGroup = group)
         // A copy/backup treats a non-fatal file-level failure as partial success.
-        if (tolerateFileErrors) partialSuccessStats(d, group)?.let { return it.copy(statsGroup = group) }
-        throw classifyJobError(status["error"]?.jsonPrimitive?.contentOrNull ?: "sync failed")
+        val jobError = status["error"]?.jsonPrimitive?.contentOrNull ?: "sync failed"
+        if (tolerateFileErrors) {
+            partialSuccessStats(d, group)?.let { return it.copy(statsGroup = group, lastError = jobError) }
+        }
+        throw classifyJobError(jobError)
     }
 
     /** Final transfer stats for a finished job, as [SyncProgress]. */
@@ -706,7 +711,14 @@ class RcloneEngineImpl @Inject constructor(
             return null
         }
         val fatal = finalStats["fatalError"]?.jsonPrimitive?.booleanOrNull ?: false
-        return if (fatal) null else finalStats.toSyncProgress()
+        val progress = finalStats.toSyncProgress()
+        // rclone reports success:false with errors:0 when a copy never got going (server
+        // unreachable, 401, unknown remote), and errors:1 with nothing transferred or
+        // checked for a missing source. Neither is a backup, so only count it as partial
+        // success when files were really transferred or at least compared.
+        val checks = finalStats["checks"]?.jsonPrimitive?.intOrNull ?: 0
+        val didWork = progress.transferredFiles > 0 || checks > 0
+        return if (fatal || progress.errors <= 0 || !didWork) null else progress
     }
 
     /**

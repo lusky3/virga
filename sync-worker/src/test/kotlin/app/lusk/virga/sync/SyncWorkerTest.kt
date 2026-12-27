@@ -665,6 +665,63 @@ class SyncWorkerTest {
     }
 
     @Test
+    fun connectionFailure_isRecordedFailed_notSuccess() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } returns
+            LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { throw VirgaError.Rclone(message = "couldn't connect to server") }
+
+        buildWorker().doWork()
+
+        coVerify { historyRepository.finishRun(RUN_ID, SyncStatus.FAILED, any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { historyRepository.finishRun(RUN_ID, SyncStatus.SUCCESS, any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun partialSuccessWithSignInError_setsNeedsReauth() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } returns
+            LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 2, errors = 1, lastError = "oauth2: cannot fetch token: 401 Unauthorized")) }
+
+        buildWorker().doWork()
+
+        coVerify { remoteRepository.setNeedsReauth("gdrive", true) }
+    }
+
+    @Test
+    fun partialSuccessWithUnreadableFile_doesNotSetNeedsReauth() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } returns
+            LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 2, errors = 1, lastError = "failed to open source object: permission denied")) }
+
+        buildWorker().doWork()
+
+        coVerify(exactly = 0) { remoteRepository.setNeedsReauth(any(), true) }
+    }
+
+    @Test
+    fun runWithErrors_doesNotClearNeedsReauth() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } returns
+            LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 2, errors = 1, lastError = "failed to open source object: permission denied")) }
+
+        buildWorker().doWork()
+
+        coVerify(exactly = 0) { remoteRepository.setNeedsReauth(any(), false) }
+    }
+
+    @Test
     fun successfulSync_clearsNeedsReauthFlag() = runBlocking {
         // Belt-and-suspenders: a clean run clears any lingering needsReauth flag so an
         // out-of-band token fix (e.g. rclone config on another machine) auto-recovers.
@@ -985,7 +1042,7 @@ class SyncWorkerTest {
         intervalMinutes = null,
     )
 
-    private fun progress(transferred: Int, errors: Int = 0) = SyncProgress(
+    private fun progress(transferred: Int, errors: Int = 0, lastError: String? = null) = SyncProgress(
         bytesTransferred = 100,
         totalBytes = 100,
         speedBytesPerSec = 0.0,
@@ -996,6 +1053,7 @@ class SyncWorkerTest {
         // Terminal emissions carry the run's stats group (job/<id>); the worker needs
         // it to scope the per-file failure query.
         statsGroup = "job/1",
+        lastError = lastError,
     )
 
     private companion object {

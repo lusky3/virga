@@ -283,6 +283,9 @@ data class SyncProgress(
      *  whose read wedged the run, so the worker can record it in the failed-files list.
      *  Null on every other emission. */
     val stalledFile: String? = null,
+    /** On a partial-success terminal emission, rclone's job error text, so the worker can
+     *  tell a sign-in failure from an unreadable file. Null on every other emission. */
+    val lastError: String? = null,
 ) {
     val fraction: Float
         get() = if (totalBytes > 0) (bytesTransferred.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
