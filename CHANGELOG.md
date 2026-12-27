@@ -6,7 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- Picking a local folder in the task editor or first-sync wizard no longer crashes on Android 8 to 10 (API 26 to 29).
 
 ## [0.3.1] - 2026-06-27
 

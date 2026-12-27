@@ -24,7 +24,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
                 isCoreLibraryDesugaringEnabled = true
             }
             lint {
-                configureVirgaLint()
+                configureVirgaLibraryLint()
             }
         }
         configureKotlinJvmTarget()
