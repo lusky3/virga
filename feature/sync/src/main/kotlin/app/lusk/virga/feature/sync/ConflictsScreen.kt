@@ -145,9 +145,12 @@ fun ConflictsScreen(
                         resolving = state.resolvingId == conflict.id,
                         isSelected = conflict.id in state.selectedIds,
                         inSelectionMode = inSelectionMode,
-                        onChoice = { choice -> pendingChoice = conflict to choice },
-                        onLongClick = { viewModel.toggleSelection(conflict.id) },
-                        onCheckChange = { viewModel.toggleSelection(conflict.id) },
+                        actions = ConflictCardActions(
+                            onChoice = { choice -> pendingChoice = conflict to choice },
+                            onDismiss = { viewModel.dismiss(conflict) },
+                            onLongClick = { viewModel.toggleSelection(conflict.id) },
+                            onCheckChange = { viewModel.toggleSelection(conflict.id) },
+                        ),
                     )
                 }
             }
@@ -214,97 +217,155 @@ private fun conflictDialogStrings(choice: ConflictChoice): Pair<Int, Int> = when
         R.string.conflicts_dialog_keep_both_title to R.string.conflicts_dialog_keep_both_body
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+private data class ConflictCardActions(
+    val onChoice: (ConflictChoice) -> Unit,
+    val onDismiss: () -> Unit,
+    val onLongClick: () -> Unit,
+    val onCheckChange: () -> Unit,
+)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConflictCard(
     conflict: Conflict,
     resolving: Boolean,
     isSelected: Boolean,
     inSelectionMode: Boolean,
-    onChoice: (ConflictChoice) -> Unit,
-    onLongClick: () -> Unit,
-    onCheckChange: () -> Unit,
+    actions: ConflictCardActions,
 ) {
     VirgaCard(
         state = if (isSelected) VirgaCardState.Selected else VirgaCardState.Default,
-        onClick = { if (inSelectionMode) onCheckChange() },
-        onLongClick = onLongClick,
+        onClick = { if (inSelectionMode) actions.onCheckChange() },
+        onLongClick = actions.onLongClick,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(VirgaSpacing.sm)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (inSelectionMode) {
-                    Checkbox(checked = isSelected, onCheckedChange = { onCheckChange() }, modifier = Modifier.padding(end = VirgaSpacing.sm))
-                }
-                Text(
-                    conflict.basePath,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (conflict.conflictType.isNotBlank()) {
-                    ConflictTypeBadge(conflict.conflictType)
-                }
-            }
-            Text(
-                stringResource(R.string.conflicts_on_remote, conflict.remoteName),
-                style = MaterialTheme.typography.bodySmall,
+            ConflictCardHeader(
+                conflict = conflict,
+                isSelected = isSelected,
+                inSelectionMode = inSelectionMode,
+                onCheckChange = actions.onCheckChange,
             )
-            val detectedAt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                .format(Date(conflict.detectedAtEpochMs))
-            Text(
-                stringResource(R.string.conflicts_detected_at, detectedAt),
-                style = MaterialTheme.typography.labelSmall,
-            )
-            // One-way detection rows are advisory: they have no variant files to keep,
-            // so show the differing-file count (carried in variant1Size) and omit the
-            // KEEP_* resolve actions, which only make sense for bisync .conflictN pairs.
             if (conflict.conflictType == ConflictType.ONE_WAY) {
-                Text(
-                    stringResource(R.string.conflicts_one_way_advisory, conflict.variant1Size),
-                    style = MaterialTheme.typography.bodySmall,
+                OneWayAdvisoryContent(
+                    conflict = conflict,
+                    resolving = resolving,
+                    onDismiss = actions.onDismiss,
                 )
             } else {
-            VariantRow(stringResource(R.string.conflicts_label_local), conflict.variant1Path, conflict.variant1Size)
-            VariantRow(stringResource(R.string.conflicts_label_remote), conflict.variant2Path, conflict.variant2Size)
+                BisyncConflictContent(
+                    conflict = conflict,
+                    resolving = resolving,
+                    onChoice = actions.onChoice,
+                )
+            }
+        }
+    }
+}
 
-            if (resolving) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                // Richer screen-reader action labels (hoisted: semantics{} is not a
-                // composable scope, so stringResource must be read here).
-                val keepLocalCd = stringResource(R.string.conflicts_keep_local_cd)
-                val keepRemoteCd = stringResource(R.string.conflicts_keep_remote_cd)
-                val keepBothCd = stringResource(R.string.conflicts_keep_both_cd)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(VirgaSpacing.sm),
-                ) {
-                    OutlinedButton(
-                        onClick = { onChoice(ConflictChoice.KEEP_VARIANT_1) },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics { onClick(label = keepLocalCd, action = null) },
-                    ) { Text(stringResource(R.string.conflicts_btn_keep_local)) }
-                    OutlinedButton(
-                        onClick = { onChoice(ConflictChoice.KEEP_VARIANT_2) },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics { onClick(label = keepRemoteCd, action = null) },
-                    ) { Text(stringResource(R.string.conflicts_btn_keep_remote)) }
-                    OutlinedButton(
-                        onClick = { onChoice(ConflictChoice.KEEP_BOTH) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics { onClick(label = keepBothCd, action = null) },
-                    ) { Text(stringResource(R.string.conflicts_btn_keep_both)) }
-                }
-            }
-            }
+@Composable
+private fun ConflictCardHeader(
+    conflict: Conflict,
+    isSelected: Boolean,
+    inSelectionMode: Boolean,
+    onCheckChange: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (inSelectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onCheckChange() },
+                modifier = Modifier.padding(end = VirgaSpacing.sm),
+            )
+        }
+        Text(
+            conflict.basePath,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (conflict.conflictType.isNotBlank()) {
+            ConflictTypeBadge(conflict.conflictType)
+        }
+    }
+    Text(
+        stringResource(R.string.conflicts_on_remote, conflict.remoteName),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    val detectedAt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        .format(Date(conflict.detectedAtEpochMs))
+    Text(
+        stringResource(R.string.conflicts_detected_at, detectedAt),
+        style = MaterialTheme.typography.labelSmall,
+    )
+}
+
+@Composable
+private fun OneWayAdvisoryContent(
+    conflict: Conflict,
+    resolving: Boolean,
+    onDismiss: () -> Unit,
+) {
+    Text(
+        stringResource(R.string.conflicts_one_way_advisory, conflict.variant1Size),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    if (resolving) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+    } else {
+        OutlinedButton(
+            onClick = onDismiss,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text(stringResource(R.string.conflicts_btn_dismiss)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BisyncConflictContent(
+    conflict: Conflict,
+    resolving: Boolean,
+    onChoice: (ConflictChoice) -> Unit,
+) {
+    VariantRow(stringResource(R.string.conflicts_label_local), conflict.variant1Path, conflict.variant1Size)
+    VariantRow(stringResource(R.string.conflicts_label_remote), conflict.variant2Path, conflict.variant2Size)
+
+    if (resolving) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+    } else {
+        // Richer screen-reader action labels (hoisted: semantics{} is not a
+        // composable scope, so stringResource must be read here).
+        val keepLocalCd = stringResource(R.string.conflicts_keep_local_cd)
+        val keepRemoteCd = stringResource(R.string.conflicts_keep_remote_cd)
+        val keepBothCd = stringResource(R.string.conflicts_keep_both_cd)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(VirgaSpacing.sm),
+        ) {
+            OutlinedButton(
+                onClick = { onChoice(ConflictChoice.KEEP_VARIANT_1) },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { onClick(label = keepLocalCd, action = null) },
+            ) { Text(stringResource(R.string.conflicts_btn_keep_local)) }
+            OutlinedButton(
+                onClick = { onChoice(ConflictChoice.KEEP_VARIANT_2) },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { onClick(label = keepRemoteCd, action = null) },
+            ) { Text(stringResource(R.string.conflicts_btn_keep_remote)) }
+            OutlinedButton(
+                onClick = { onChoice(ConflictChoice.KEEP_BOTH) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { onClick(label = keepBothCd, action = null) },
+            ) { Text(stringResource(R.string.conflicts_btn_keep_both)) }
         }
     }
 }
@@ -354,9 +415,12 @@ private fun ConflictCardPreview() {
             resolving = false,
             isSelected = false,
             inSelectionMode = false,
-            onChoice = {},
-            onLongClick = {},
-            onCheckChange = {},
+            actions = ConflictCardActions(
+                onChoice = {},
+                onDismiss = {},
+                onLongClick = {},
+                onCheckChange = {},
+            ),
         )
     }
 }

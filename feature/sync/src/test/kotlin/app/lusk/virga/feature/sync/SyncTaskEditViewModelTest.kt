@@ -345,6 +345,81 @@ class SyncTaskEditViewModelTest {
         assertThat(vm.form.value.remoteNameError).isNotNull()
     }
 
+    @Test
+    fun remotePathError_isNullBeforeTouchedOrSubmitAttempted() {
+        val vm = viewModel()
+        vm.update { it.copy(remotePath = "") }
+
+        assertThat(vm.form.value.remotePathError).isNull()
+    }
+
+    @Test
+    fun remotePathError_isSetAfterTouched() {
+        val vm = viewModel()
+        vm.update { it.copy(remotePath = "") }
+        vm.touchRemotePath()
+
+        assertThat(vm.form.value.remotePathError).contains("Destination is required")
+    }
+
+    @Test
+    fun remotePathError_isSetAfterSubmitAttempted() = runTest(mainDispatcher.dispatcher) {
+        val vm = viewModel()
+        vm.update { it.copy(name = "Photos", sourcePath = "/sdcard/DCIM", remoteName = "gdrive", remotePath = "") }
+
+        vm.save {}
+        advanceUntilIdle()
+
+        assertThat(vm.form.value.remotePathError).contains("Destination is required")
+        coVerify(exactly = 0) { taskRepository.save(any()) }
+    }
+
+    @Test
+    fun save_withInvalidAdvancedField_expandsAdvancedSection() = runTest(mainDispatcher.dispatcher) {
+        val vm = viewModel()
+        vm.update {
+            it.copy(
+                name = "Photos",
+                sourcePath = "/sdcard/DCIM",
+                remoteName = "gdrive",
+                remotePath = "Backups",
+                bwLimitWifi = "bad!!",
+            )
+        }
+        assertThat(vm.advancedExpanded.value).isFalse()
+
+        vm.save {}
+        advanceUntilIdle()
+
+        assertThat(vm.advancedExpanded.value).isTrue()
+        assertThat(vm.form.value.hasAdvancedError).isTrue()
+        coVerify(exactly = 0) { taskRepository.save(any()) }
+    }
+
+    @Test
+    fun save_withOnlyBasicErrors_doesNotExpandAdvancedSection() = runTest(mainDispatcher.dispatcher) {
+        val vm = viewModel()
+        assertThat(vm.advancedExpanded.value).isFalse()
+
+        vm.save {}
+        advanceUntilIdle()
+
+        assertThat(vm.advancedExpanded.value).isFalse()
+        assertThat(vm.form.value.firstValidationError).isEqualTo("Name is required")
+    }
+
+    @Test
+    fun toggleAdvanced_flipsAdvancedExpandedState() {
+        val vm = viewModel()
+        assertThat(vm.advancedExpanded.value).isFalse()
+
+        vm.toggleAdvanced()
+        assertThat(vm.advancedExpanded.value).isTrue()
+
+        vm.toggleAdvanced()
+        assertThat(vm.advancedExpanded.value).isFalse()
+    }
+
     // --- bwLimit validation — wifi and metered are independent --------------
 
     @Test

@@ -75,6 +75,8 @@ fun SyncTaskEditScreen(
     val form by viewModel.form.collectAsStateWithLifecycle()
     val remotes by viewModel.availableRemotes.collectAsStateWithLifecycle()
     val showAdvanced by viewModel.showAdvanced.collectAsStateWithLifecycle()
+    val advancedExpanded by viewModel.advancedExpanded.collectAsStateWithLifecycle()
+    val scrollState = rememberScrollState()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -135,7 +137,7 @@ fun SyncTaskEditScreen(
                 .padding(padding)
                 .padding(VirgaSpacing.md)
                 .imePadding()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(VirgaSpacing.md),
         ) {
             // Task name. Track focus-then-blur so the "required" error only appears
@@ -193,18 +195,27 @@ fun SyncTaskEditScreen(
                 onNavigateToRemotes = onNavigateToRemotes,
             )
 
+            val remotePathWasFocused = remember { mutableStateOf(false) }
             OutlinedTextField(
                 value = form.remotePath,
                 onValueChange = { viewModel.update { f -> f.copy(remotePath = it) } },
                 label = { Text(stringResource(R.string.sync_edit_field_remote_path)) },
                 singleLine = true,
                 isError = form.remotePathError != null,
-                supportingText = form.remotePathError?.let { { Text(it) } },
+                supportingText = form.remotePathError?.let { msg ->
+                    { Text(msg, modifier = Modifier.semantics { error(msg) }) }
+                },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 trailingIcon = if (form.remotePath.isNotEmpty()) {
                     { IconButton(onClick = { viewModel.update { f -> f.copy(remotePath = "") } }) { Icon(Icons.Filled.Clear, null) } }
                 } else null,
-                modifier = Modifier.fillMaxWidth().semantics { form.remotePathError?.let { error(it) } },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged {
+                        if (it.isFocused) remotePathWasFocused.value = true
+                        else if (remotePathWasFocused.value) viewModel.touchRemotePath()
+                    }
+                    .semantics { form.remotePathError?.let { error(it) } },
             )
             // Browse the selected remote to pick a destination folder (needs a remote first).
             TextButton(
@@ -325,18 +336,51 @@ fun SyncTaskEditScreen(
                 onChange = { v -> viewModel.update { f -> f.copy(deleteSource = v) } },
             )
 
-            // Advanced section (Tier 2/3) — hidden unless the user opts in (WS2.0).
-            if (showAdvanced) {
-                AdvancedSection(form = form, viewModel = viewModel)
+            // Advanced section (Tier 2/3) — hidden unless the user opts in (WS2.0),
+            // or revealed when an advanced field has a validation error blocking save.
+            if (showAdvanced || form.hasAdvancedError) {
+                AdvancedSection(
+                    form = form,
+                    viewModel = viewModel,
+                    expanded = advancedExpanded,
+                    onToggleExpanded = viewModel::toggleAdvanced,
+                )
             }
 
-            Button(
-                onClick = { viewModel.save(onBack) },
-                enabled = form.isValid,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.sync_edit_save)) }
+            SaveTaskSection(
+                form = form,
+                onSave = {
+                    viewModel.save(onBack)
+                    val current = viewModel.form.value
+                    if (!current.isValid && current.basicErrors.isNotEmpty()) {
+                        coroutineScope.launch { scrollState.animateScrollTo(0) }
+                    }
+                },
+            )
         }
     }
+}
+
+@Composable
+private fun SaveTaskSection(
+    form: SyncTaskForm,
+    onSave: () -> Unit,
+) {
+    if (form.submitAttempted && !form.isValid) {
+        form.firstValidationError?.let { firstError ->
+            val summary = stringResource(R.string.sync_edit_validation_summary, firstError)
+            Text(
+                text = summary,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { error(summary) },
+            )
+        }
+    }
+    Button(
+        onClick = onSave,
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(stringResource(R.string.sync_edit_save)) }
 }
 
 @Composable
@@ -348,6 +392,7 @@ private fun SourcePathField(
     onClear: () -> Unit,
     onChooseFolder: () -> Unit,
 ) {
+    val wasFocused = remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(VirgaSpacing.xs)) {
         OutlinedTextField(
             value = value,
@@ -363,7 +408,13 @@ private fun SourcePathField(
             trailingIcon = if (value.isNotEmpty()) {
                 { IconButton(onClick = onClear) { Icon(Icons.Filled.Clear, null) } }
             } else null,
-            modifier = Modifier.fillMaxWidth().semantics { error?.let { error(it) } },
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged {
+                    if (it.isFocused) wasFocused.value = true
+                    else if (wasFocused.value) onBlur()
+                }
+                .semantics { error?.let { error(it) } },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(VirgaSpacing.sm)) {
             TextButton(onClick = onChooseFolder) {

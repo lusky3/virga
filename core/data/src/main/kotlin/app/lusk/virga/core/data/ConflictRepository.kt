@@ -98,23 +98,32 @@ class ConflictRepository @Inject constructor(
      *   path and delete the other; the base path holds the winner.
      * - KEEP_BOTH: leaves the `.conflictN` files in place and just marks the
      *   conflict resolved.
+     * - [ConflictType.ONE_WAY] advisories have empty variant paths, so they never
+     *   invoke rclone and are simply marked resolved regardless of [choice].
      */
     suspend fun resolve(conflict: Conflict, choice: ConflictChoice): Result<Unit> {
         val remoteFs = "${conflict.remoteName}:"
         return runCatching {
-            when (choice) {
-                ConflictChoice.KEEP_VARIANT_1 -> {
-                    promote(remoteFs, conflict.variant1Path, conflict.basePath, conflict.variant2Path)
-                }
-                ConflictChoice.KEEP_VARIANT_2 -> {
-                    promote(remoteFs, conflict.variant2Path, conflict.basePath, conflict.variant1Path)
-                }
-                ConflictChoice.KEEP_BOTH -> {
-                    // Nothing to do on rclone -- both variant files remain.
+            if (conflict.conflictType != ConflictType.ONE_WAY) {
+                when (choice) {
+                    ConflictChoice.KEEP_VARIANT_1 -> {
+                        promote(remoteFs, conflict.variant1Path, conflict.basePath, conflict.variant2Path)
+                    }
+                    ConflictChoice.KEEP_VARIANT_2 -> {
+                        promote(remoteFs, conflict.variant2Path, conflict.basePath, conflict.variant1Path)
+                    }
+                    ConflictChoice.KEEP_BOTH -> {
+                        // Nothing to do on rclone -- both variant files remain.
+                    }
                 }
             }
             conflictDao.markResolved(conflict.id)
         }
+    }
+
+    /** Dismisses an advisory conflict (such as [ConflictType.ONE_WAY]) without touching remote files. */
+    suspend fun dismiss(conflict: Conflict): Result<Unit> = runCatching {
+        conflictDao.markResolved(conflict.id)
     }
 
     /**

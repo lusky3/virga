@@ -7,10 +7,12 @@ import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -84,57 +86,94 @@ fun AboutScreen(
     var showLicensesSheet by remember { mutableStateOf(false) }
     val (versionName, versionCode) = rememberAppVersion()
 
-    if (showHowItWorksDialog) {
-        HowVirgaWorksDialog(onDismiss = { showHowItWorksDialog = false })
-    }
-    if (showLicensesSheet) {
-        AcknowledgementsSheet(onOpenUrl = openUrl, onDismiss = { showLicensesSheet = false })
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.about_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.about_cd_back),
-                        )
-                    }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        Column(
-            Modifier
-                .padding(padding)
-                .padding(horizontal = VirgaSpacing.md)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(VirgaSpacing.md),
-        ) {
-            AboutIdentity(versionName = versionName, versionCode = versionCode)
-            HorizontalDivider()
-            AboutInfoLinks(
-                onViewChangelog = onViewChangelog,
-                onHowItWorks = { showHowItWorksDialog = true },
-                onLicenses = { showLicensesSheet = true },
-            )
-            HorizontalDivider()
-            AboutReferenceLinks(openUrl = openUrl)
-            HorizontalDivider()
-            AboutPrivacyPosture()
-            HorizontalDivider()
-            AboutBuildDetails(
-                distribution = distribution,
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = { AboutTopBar(onBack = onBack) },
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { padding ->
+            AboutBody(
+                modifier = Modifier.padding(padding),
                 versionName = versionName,
                 versionCode = versionCode,
+                distribution = distribution,
                 rcloneVersion = rcloneVersion,
+                actions = AboutActions(
+                    onViewChangelog = onViewChangelog,
+                    onHowItWorks = { showHowItWorksDialog = true },
+                    onLicenses = { showLicensesSheet = true },
+                    openUrl = openUrl,
+                ),
             )
-            // Bottom spacing so content clears the nav bar.
-            Spacer(Modifier.height(VirgaSpacing.lg))
         }
+
+        if (showHowItWorksDialog) {
+            HowVirgaWorksDialog(onDismiss = { showHowItWorksDialog = false })
+        }
+        // In-window VirgaBottomSheet must be composed after Scaffold so it draws on top.
+        if (showLicensesSheet) {
+            AcknowledgementsSheet(onOpenUrl = openUrl, onDismiss = { showLicensesSheet = false })
+        }
+    }
+}
+
+private data class AboutActions(
+    val onViewChangelog: () -> Unit,
+    val onHowItWorks: () -> Unit,
+    val onLicenses: () -> Unit,
+    val openUrl: (String) -> Unit,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AboutTopBar(onBack: () -> Unit) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.about_title)) },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.about_cd_back),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun AboutBody(
+    versionName: String,
+    versionCode: Long,
+    distribution: String,
+    rcloneVersion: String,
+    actions: AboutActions,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .padding(horizontal = VirgaSpacing.md)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(VirgaSpacing.md),
+    ) {
+        AboutIdentity(versionName = versionName, versionCode = versionCode)
+        HorizontalDivider()
+        AboutInfoLinks(
+            onViewChangelog = actions.onViewChangelog,
+            onHowItWorks = actions.onHowItWorks,
+            onLicenses = actions.onLicenses,
+        )
+        HorizontalDivider()
+        AboutReferenceLinks(openUrl = actions.openUrl)
+        HorizontalDivider()
+        AboutPrivacyPosture()
+        HorizontalDivider()
+        AboutBuildDetails(
+            distribution = distribution,
+            versionName = versionName,
+            versionCode = versionCode,
+            rcloneVersion = rcloneVersion,
+        )
+        // Bottom spacing so content clears the nav bar.
+        Spacer(Modifier.height(VirgaSpacing.lg))
     }
 }
 
