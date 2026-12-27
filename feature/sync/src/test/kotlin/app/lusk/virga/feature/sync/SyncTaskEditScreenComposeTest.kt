@@ -142,6 +142,31 @@ class SyncTaskEditScreenComposeTest {
     }
 
     @Test
+    fun saveButton_withShowAdvancedOff_keepsAdvancedVisibleWhileFixingError() {
+        val viewModel = setContent(prefs = AppPreferences(showAdvancedOptions = false))
+        viewModel.update {
+            it.copy(
+                name = SAMPLE_NAME,
+                sourcePath = SAMPLE_SOURCE,
+                remoteName = SAMPLE_REMOTE,
+                remotePath = SAMPLE_DEST,
+                bwLimitWifi = "bad!!",
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(SAVE_LABEL).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(BW_WIFI_FIELD_LABEL).performScrollTo().assertIsDisplayed()
+
+        // Once the user starts typing a valid prefix ("1" on the way to "10M"),
+        // the error clears, but Advanced must stay visible until they finish editing.
+        viewModel.update { it.copy(bwLimitWifi = "1") }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(BW_WIFI_FIELD_LABEL).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun saveButton_savesAndCallsOnBack_whenAllRequiredFieldsValid() {
         var backedOut = false
         val viewModel = setContent(onBack = { backedOut = true })

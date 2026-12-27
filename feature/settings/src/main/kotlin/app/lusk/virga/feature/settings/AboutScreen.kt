@@ -92,17 +92,19 @@ fun AboutScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
         ) { padding ->
             AboutBody(
-                modifier = Modifier.padding(padding),
-                versionName = versionName,
-                versionCode = versionCode,
-                distribution = distribution,
-                rcloneVersion = rcloneVersion,
+                info = AboutBuildInfo(
+                    versionName = versionName,
+                    versionCode = versionCode,
+                    distribution = distribution,
+                    rcloneVersion = rcloneVersion,
+                ),
                 actions = AboutActions(
                     onViewChangelog = onViewChangelog,
                     onHowItWorks = { showHowItWorksDialog = true },
                     onLicenses = { showLicensesSheet = true },
                     openUrl = openUrl,
                 ),
+                modifier = Modifier.padding(padding),
             )
         }
 
@@ -115,6 +117,13 @@ fun AboutScreen(
         }
     }
 }
+
+private data class AboutBuildInfo(
+    val versionName: String,
+    val versionCode: Long,
+    val distribution: String,
+    val rcloneVersion: String,
+)
 
 private data class AboutActions(
     val onViewChangelog: () -> Unit,
@@ -141,10 +150,7 @@ private fun AboutTopBar(onBack: () -> Unit) {
 
 @Composable
 private fun AboutBody(
-    versionName: String,
-    versionCode: Long,
-    distribution: String,
-    rcloneVersion: String,
+    info: AboutBuildInfo,
     actions: AboutActions,
     modifier: Modifier = Modifier,
 ) {
@@ -154,7 +160,7 @@ private fun AboutBody(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(VirgaSpacing.md),
     ) {
-        AboutIdentity(versionName = versionName, versionCode = versionCode)
+        AboutIdentity(versionName = info.versionName, versionCode = info.versionCode)
         HorizontalDivider()
         AboutInfoLinks(
             onViewChangelog = actions.onViewChangelog,
@@ -167,10 +173,10 @@ private fun AboutBody(
         AboutPrivacyPosture()
         HorizontalDivider()
         AboutBuildDetails(
-            distribution = distribution,
-            versionName = versionName,
-            versionCode = versionCode,
-            rcloneVersion = rcloneVersion,
+            distribution = info.distribution,
+            versionName = info.versionName,
+            versionCode = info.versionCode,
+            rcloneVersion = info.rcloneVersion,
         )
         // Bottom spacing so content clears the nav bar.
         Spacer(Modifier.height(VirgaSpacing.lg))

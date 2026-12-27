@@ -338,7 +338,8 @@ fun SyncTaskEditScreen(
 
             // Advanced section (Tier 2/3) — hidden unless the user opts in (WS2.0),
             // or revealed when an advanced field has a validation error blocking save.
-            if (showAdvanced || form.hasAdvancedError) {
+            // Keep visible while expanded so fixing the last error does not hide the field mid-edit.
+            if (showAdvanced || advancedExpanded || form.hasAdvancedError) {
                 AdvancedSection(
                     form = form,
                     viewModel = viewModel,
