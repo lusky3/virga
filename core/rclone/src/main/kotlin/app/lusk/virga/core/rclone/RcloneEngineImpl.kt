@@ -1004,9 +1004,9 @@ class RcloneEngineImpl @Inject constructor(
  * checked for a missing source; neither is a backup.
  */
 internal fun isPartialSuccess(stats: JsonObject, requireWork: Boolean): Boolean {
-    val fatal = stats["fatalError"]?.jsonPrimitive?.booleanOrNull ?: false
-    val errors = stats["errors"]?.jsonPrimitive?.intOrNull ?: 0
-    val transfers = stats["transfers"]?.jsonPrimitive?.intOrNull ?: 0
-    val checks = stats["checks"]?.jsonPrimitive?.intOrNull ?: 0
-    return !fatal && errors > 0 && (!requireWork || transfers > 0 || checks > 0)
+    val fatal = stats["fatalError"]?.jsonPrimitive?.booleanOrNull == true
+    val didWork = stats.intStat("transfers") > 0 || stats.intStat("checks") > 0
+    return !fatal && stats.intStat("errors") > 0 && (didWork || !requireWork)
 }
+
+private fun JsonObject.intStat(key: String): Int = this[key]?.jsonPrimitive?.intOrNull ?: 0
