@@ -713,15 +713,7 @@ class RcloneEngineImpl @Inject constructor(
         } catch (_: Throwable) {
             return null
         }
-        val fatal = finalStats["fatalError"]?.jsonPrimitive?.booleanOrNull ?: false
-        val progress = finalStats.toSyncProgress()
-        // rclone reports success:false with errors:0 when a copy never got going (server
-        // unreachable, 401, unknown remote), and errors:1 with nothing transferred or
-        // checked for a missing source. Neither is a backup, so only count it as partial
-        // success when files were really transferred or at least compared.
-        val checks = finalStats["checks"]?.jsonPrimitive?.intOrNull ?: 0
-        val didWork = !requireWork || progress.transferredFiles > 0 || checks > 0
-        return if (fatal || progress.errors <= 0 || !didWork) null else progress
+        return if (isPartialSuccess(finalStats, requireWork)) finalStats.toSyncProgress() else null
     }
 
     /**
@@ -1002,4 +994,19 @@ class RcloneEngineImpl @Inject constructor(
         /** rclone fs spec for a remote's root: the remote name followed by ':'. */
         fun rootFs(remoteName: String): String = "$remoteName:"
     }
+}
+
+/**
+ * True when a failed copy's final `core/stats` describe a partial success: not fatal,
+ * `errors > 0`, and (when [requireWork]) something transferred or at least one file
+ * checked. rclone reports `success:false` with `errors:0` when a copy never got going
+ * (server unreachable, 401, unknown remote) and `errors:1` with nothing transferred or
+ * checked for a missing source; neither is a backup.
+ */
+internal fun isPartialSuccess(stats: JsonObject, requireWork: Boolean): Boolean {
+    val fatal = stats["fatalError"]?.jsonPrimitive?.booleanOrNull ?: false
+    val errors = stats["errors"]?.jsonPrimitive?.intOrNull ?: 0
+    val transfers = stats["transfers"]?.jsonPrimitive?.intOrNull ?: 0
+    val checks = stats["checks"]?.jsonPrimitive?.intOrNull ?: 0
+    return !fatal && errors > 0 && (!requireWork || transfers > 0 || checks > 0)
 }
