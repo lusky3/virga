@@ -37,6 +37,7 @@ import java.io.File
 
 private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
 private const val SAMPLE_DOC_ID = "primary:Backups/Photos"
+private const val MISSING_DOC_ID = "primary:Missing/Folder"
 private const val SAMPLE_SUBDIR = "Backups/Photos"
 private const val CHOOSE_FOLDER_LABEL = "Choose folder"
 private const val SELECT_FOLDER_LABEL = "Select this folder"
@@ -62,10 +63,26 @@ class ShadowEnvAllFilesDenied : org.robolectric.shadows.ShadowEnvironment() {
     }
 }
 
+/** Robolectric shadow allowing a test to flip all-files access before dispatching a picker result. */
+@Implements(Environment::class)
+class ShadowEnvToggleableAllFiles : org.robolectric.shadows.ShadowEnvironment() {
+    companion object {
+        @Volatile
+        var granted: Boolean = false
+
+        @JvmStatic
+        @Implementation
+        fun isExternalStorageManager(): Boolean = granted
+    }
+}
+
 private fun sampleTreeUri(docId: String = SAMPLE_DOC_ID): Uri =
     DocumentsContract.buildTreeDocumentUri(EXTERNAL_STORAGE_AUTHORITY, docId)
 
-private fun fakeTreePickerOwner(resultUri: Uri?): ActivityResultRegistryOwner =
+private fun fakeTreePickerOwner(
+    resultUri: Uri?,
+    onBeforeDispatch: () -> Unit = {},
+): ActivityResultRegistryOwner =
     object : ActivityResultRegistryOwner {
         override val activityResultRegistry = object : ActivityResultRegistry() {
             override fun <I, O> onLaunch(
@@ -74,6 +91,7 @@ private fun fakeTreePickerOwner(resultUri: Uri?): ActivityResultRegistryOwner =
                 input: I,
                 options: ActivityOptionsCompat?,
             ) {
+                onBeforeDispatch()
                 dispatchResult(requestCode, resultUri)
             }
         }
@@ -124,16 +142,11 @@ class FolderPickerAccessTest {
 
     @Test
     @Config(sdk = [29])
-    fun `hasAllFilesAccess returns false on API 29 without invoking API 30 method`() {
-        assertThat(hasAllFilesAccess()).isFalse()
-    }
-
-    @Test
-    @Config(sdk = [29])
-    fun `resolvePickedTreeUri returns content URI on API 29`() {
+    fun `hasAllFilesAccess is false and resolvePickedTreeUri returns content URI on API 29`() {
         File(Environment.getExternalStorageDirectory(), SAMPLE_SUBDIR).mkdirs()
         val uri = sampleTreeUri()
 
+        assertThat(hasAllFilesAccess()).isFalse()
         assertThat(resolvePickedTreeUri(uri)).isEqualTo(uri.toString())
     }
 
@@ -148,19 +161,11 @@ class FolderPickerAccessTest {
 
     @Test
     @Config(sdk = [30], shadows = [ShadowEnvAllFilesGranted::class])
-    fun `resolvePickedTreeUri resolves real filesystem path on API 30 with all-files access`() {
+    fun `resolvePickedTreeUri resolves real path or null on API 30 with all-files access`() {
         val dir = File(Environment.getExternalStorageDirectory(), SAMPLE_SUBDIR).apply { mkdirs() }
-        val uri = sampleTreeUri()
 
-        assertThat(resolvePickedTreeUri(uri)).isEqualTo(dir.canonicalPath)
-    }
-
-    @Test
-    @Config(sdk = [30], shadows = [ShadowEnvAllFilesGranted::class])
-    fun `resolvePickedTreeUri returns null on API 30 with all-files access when folder is missing`() {
-        val uri = sampleTreeUri("primary:Missing/Folder")
-
-        assertThat(resolvePickedTreeUri(uri)).isNull()
+        assertThat(resolvePickedTreeUri(sampleTreeUri())).isEqualTo(dir.canonicalPath)
+        assertThat(resolvePickedTreeUri(sampleTreeUri(MISSING_DOC_ID))).isNull()
     }
 
     @Test
@@ -233,5 +238,48 @@ class FolderPickerAccessTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText(SELECT_FOLDER_LABEL).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [30], shadows = [ShadowEnvToggleableAllFiles::class])
+    fun `SyncTaskEditScreen leaves path empty when picked folder is unresolvable on API 30`() {
+        ShadowEnvToggleableAllFiles.granted = false
+        val uri = sampleTreeUri(MISSING_DOC_ID)
+        val viewModel = createEditViewModel()
+        val owner = fakeTreePickerOwner(uri) { ShadowEnvToggleableAllFiles.granted = true }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                SyncTaskEditScreen(taskId = 0L, onBack = {}, viewModel = viewModel)
+            }
+        }
+
+        composeRule.onNodeWithText(CHOOSE_FOLDER_LABEL).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertThat(viewModel.form.value.sourcePath).isEmpty()
+    }
+
+    @Test
+    @Config(sdk = [30], shadows = [ShadowEnvToggleableAllFiles::class])
+    fun `FirstSyncWizardScreen falls back to content URI when picked folder is unresolvable on API 30`() {
+        ShadowEnvToggleableAllFiles.granted = false
+        val uri = sampleTreeUri(MISSING_DOC_ID)
+        val viewModel = createWizardViewModelAtSource()
+        val owner = fakeTreePickerOwner(uri) { ShadowEnvToggleableAllFiles.granted = true }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                FirstSyncWizardScreen(
+                    onBack = {},
+                    onAddRemote = {},
+                    onFinished = {},
+                    viewModel = viewModel,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(CHOOSE_FOLDER_LABEL).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertThat(viewModel.state.value.sourcePath).isEqualTo(uri.toString())
     }
 }
