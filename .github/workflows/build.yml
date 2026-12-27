@@ -127,10 +127,19 @@ jobs:
         run: ./gradlew koverXmlReport
 
       - name: Lint
-        # Lint both the all-files-access manifest (github == fdroid) and the Play
-        # manifest (which strips MANAGE_EXTERNAL_STORAGE) so a regression in either
-        # variant's merged manifest is caught.
-        run: ./gradlew lintGithubDebug lintPlayDebug
+        # Lint every library module (lintDebug) plus both the all-files-access
+        # manifest (:app:lintGithubDebug, identical to fdroid) and the Play manifest
+        # (:app:lintPlayDebug, which strips MANAGE_EXTERNAL_STORAGE). Previously CI
+        # ran only :app's flavored tasks, so library modules never ran lint and
+        # NewApi errors in library code slipped through.
+        run: |
+          ./gradlew lintDebug :app:lintGithubDebug :app:lintPlayDebug --continue || {
+            find . -path '*/build/reports/lint-results-*.txt' | sort | while IFS= read -r f; do
+              echo "=== $f ==="
+              cat "$f"
+            done
+            exit 1
+          }
 
       - name: Guard — Play manifest has no all-files access or watchdog specialUse FGS
         # MANAGE_EXTERNAL_STORAGE and the watchdog's specialUse foreground service are
