@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import app.lusk.virga.core.datastore.AppPreferences
 import app.lusk.virga.core.datastore.PreferencesRepository
 import com.google.common.truth.Truth.assertThat
@@ -326,6 +327,9 @@ class OnboardingPageCompositionTest {
         toggle.assertIsOff()
 
         // Tapping the Switch exercises the onToggle callback and flips the state.
+        // The page scrolls (the explanation is long on a small test screen), so bring
+        // the switch into view before tapping it.
+        toggle.performScrollTo()
         toggle.performClick()
         composeRule.waitForIdle()
         toggle.assertIsOn()
