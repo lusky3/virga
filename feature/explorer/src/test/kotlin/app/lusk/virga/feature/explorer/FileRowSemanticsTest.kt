@@ -75,18 +75,21 @@ class FileRowSemanticsTest {
         assertThat(clicks).isEqualTo(1)
     }
 
-    @Test
-    fun rowsAnnounceWhetherTheyAreSelected() {
-        for (selected in listOf(true, false)) {
-            showRow(isDir = true, selectionMode = true, isSelected = selected)
-            val expected = if (selected) ToggleableState.On else ToggleableState.Off
-            composeRule.onNodeWithContentDescription("Row").assert(
-                SemanticsMatcher("toggleable state $expected") {
-                    it.config.getOrNull(SemanticsProperties.ToggleableState) == expected
-                },
-            )
-        }
+    private fun assertToggleState(selected: Boolean) {
+        showRow(isDir = true, selectionMode = true, isSelected = selected)
+        val expected = if (selected) ToggleableState.On else ToggleableState.Off
+        composeRule.onNodeWithContentDescription("Row").assert(
+            SemanticsMatcher("toggleable state $expected") {
+                it.config.getOrNull(SemanticsProperties.ToggleableState) == expected
+            },
+        )
     }
+
+    @Test
+    fun selectedRowAnnouncesChecked() = assertToggleState(selected = true)
+
+    @Test
+    fun unselectedRowAnnouncesNotChecked() = assertToggleState(selected = false)
 
     @Test
     fun filesOutsideSelectionModeAreNotToggleable() {
