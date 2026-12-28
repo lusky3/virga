@@ -14,6 +14,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.slot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -952,7 +953,8 @@ class RcloneEngineImplTest {
             buildJsonObject { put("finished", false) }
         // Flat stats (zero progress) but a named in-flight file each tick.
         coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {
-            put("bytes", 0L); put("checks", 0)
+            // Bytes moved before the stall: a copy would emit partial success here; a move must throw.
+            put("bytes", 1024L); put("checks", 0); put("transfers", 1)
             put("transferring", kotlinx.serialization.json.buildJsonArray {
                 add(buildJsonObject { put("name", "DCIM/IMG_BAD.jpg") })
             })
@@ -1734,6 +1736,9 @@ class RcloneEngineImplTest {
         // source is deleted after the transfer.
         coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {
             put("errors", 1)
+            // Real work was done, so a copy would call this a partial success: only the
+            // move guard makes it throw.
+            put("transfers", 2)
             put("fatalError", false)
         }
 
@@ -1773,6 +1778,92 @@ class RcloneEngineImplTest {
             assertThat(error).isInstanceOf(VirgaError.Stall::class.java)
             assertThat((error as VirgaError.Stall).file).isEqualTo("DCIM/IMG_BAD.jpg")
         }
+    }
+
+    // --- failed deletions: the limit stop is told apart by core/stats lastError ---
+
+    private suspend fun mirrorFailingWith(jobError: String, lastError: String?) {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "sync/sync", any()) } returns
+            buildJsonObject { put("jobid", 31) }
+        coEvery { apiClient.call(any(), any(), any(), "job/status", any()) } returns buildJsonObject {
+            put("finished", true); put("success", false); put("error", jobError)
+        }
+        coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {
+            put("errors", 3); put("deletes", 2); put("fatalError", false)
+            if (lastError != null) put("lastError", lastError)
+        }
+        engine.startDaemon()
+    }
+
+    @Test fun `a mirror stopped by the delete limit reports the limit marker`() = runTest(testDispatcher) {
+        // Real rclone 1.74.2, MaxDelete=2 on 5 extra files.
+        mirrorFailingWith("failed to delete 3 files", "--max-delete threshold reached")
+        engine.sync("local:/x", "gdrive:x", SyncOptions(SyncDirection.UPLOAD, deleteExtraneous = true)).test {
+            assertThat(awaitError().message).contains("max-delete")
+        }
+    }
+
+    @Test fun `a mirror whose deletions fail on permissions reports that cause, not the limit`() = runTest(testDispatcher) {
+        // Real rclone 1.74.2, read-only destination.
+        mirrorFailingWith("failed to delete 2 files", "remove /x/extra1.txt: permission denied")
+        engine.sync("local:/x", "gdrive:x", SyncOptions(SyncDirection.UPLOAD, deleteExtraneous = true)).test {
+            val err = awaitError()
+            assertThat(err.message).contains("permission denied")
+            assertThat(err.message).doesNotContain("max-delete")
+        }
+    }
+
+    @Test fun `a mirror whose deletions fail on the network is a retryable network error`() = runTest(testDispatcher) {
+        mirrorFailingWith("failed to delete 2 files", "Delete \"https://example.invalid/a\": i/o timeout")
+        engine.sync("local:/x", "gdrive:x", SyncOptions(SyncDirection.UPLOAD, deleteExtraneous = true)).test {
+            assertThat(awaitError()).isInstanceOf(VirgaError.Network::class.java)
+        }
+    }
+
+    @Test fun `a failed deletion with unreadable stats keeps the job error`() = runTest(testDispatcher) {
+        mirrorFailingWith("failed to delete 2 files", null)
+        coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } throws java.io.IOException("gone")
+        engine.sync("local:/x", "gdrive:x", SyncOptions(SyncDirection.UPLOAD, deleteExtraneous = true)).test {
+            assertThat(awaitError().message).isEqualTo("failed to delete 2 files")
+        }
+    }
+
+    // --- hasFiles asks rclone, with the task's filters ---
+
+    @Test fun `hasFiles lists recursively files only with the task filters`() = runTest(testDispatcher) {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        val body = slot<kotlinx.serialization.json.JsonObject>()
+        coEvery { apiClient.call(any(), any(), any(), "operations/list", capture(body)) } returns buildJsonObject {
+            put("list", kotlinx.serialization.json.buildJsonArray {
+                add(buildJsonObject { put("Name", "a.jpg"); put("IsDir", false) })
+            })
+        }
+        engine.startDaemon()
+
+        val has = engine.hasFiles("gdrive:", "Backup", SourceFilter(listOf("- *.tmp"), minSize = "1M"))
+
+        assertThat(has).isTrue()
+        val sent = body.captured
+        assertThat(sent["opt"].toString()).contains("\"filesOnly\":true")
+        assertThat(sent["opt"].toString()).contains("\"recurse\":true")
+        assertThat(sent["_filter"].toString()).contains("- *.tmp")
+        assertThat(sent["_filter"].toString()).contains("\"MinSize\":\"1M\"")
+    }
+
+    @Test fun `hasFiles is false when rclone lists nothing`() = runTest(testDispatcher) {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "operations/list", any()) } returns
+            buildJsonObject { put("list", kotlinx.serialization.json.buildJsonArray { }) }
+        engine.startDaemon()
+
+        assertThat(engine.hasFiles("gdrive:", "Backup")).isFalse()
     }
 
     // --- DOWNLOAD swaps the endpoints for every command ---
