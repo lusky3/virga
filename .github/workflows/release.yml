@@ -74,7 +74,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: '1.25.x'
+          go-version: ${{ env.MIN_GO_VERSION }}
 
       - name: Set up Android SDK
         # SEC-F2: third-party action pinned to a commit SHA (not a mutable tag).
@@ -84,19 +84,20 @@ jobs:
         # NDK_VERSION is in $GITHUB_ENV from the "Load rclone versions" step.
         run: sdkmanager "ndk;${NDK_VERSION}"
 
-      # rclone is expensive to cross-compile (~5 min); cache by version + NDK
-      # so repeated runs on the same versions are a no-op.
-      - name: Cache rclone build
+      # Releases never reuse a cached rclone binary or clone: rclone is rebuilt from
+      # the pinned, verified commit every time. Only Go's content-addressed module
+      # and build caches are kept, to speed that up.
+      - name: Cache Go modules and build cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            .rclone-build
-            core/rclone/src/main/jniLibs
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: rclone-${{ env.RCLONE_VERSION }}-ndk${{ env.NDK_VERSION }}
+          key: rclone-go-${{ hashFiles('scripts/rclone-versions.env', 'scripts/build-rclone.sh') }}
 
       - name: Build rclone binaries
+        env:
+          FORCE_REBUILD: '1'
         run: ./scripts/build-rclone.sh
 
       # Gate: never publish a tag whose unit tests fail. `test` is the lifecycle

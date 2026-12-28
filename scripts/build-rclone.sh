@@ -11,6 +11,7 @@ set -euo pipefail
 _ENV_RCLONE_VERSION="${RCLONE_VERSION:-}"
 _ENV_RCLONE_COMMIT="${RCLONE_COMMIT:-}"
 _ENV_NDK_VERSION="${NDK_VERSION:-}"
+_ENV_MIN_GO_VERSION="${MIN_GO_VERSION:-}"
 # Single source of truth for versions (shared with both CI workflows and the
 # Gradle build). The file provides defaults; an explicit env override wins.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,7 +31,7 @@ MIN_SDK="${MIN_SDK:-26}"
 # double-free / infinite-loop CVEs) are fixed ONLY by the compiler version, not by
 # the rclone tag. Refuse to build with a toolchain older than the first patched
 # release so a stale Go can't bake known-vulnerable stdlib into the binary.
-MIN_GO_VERSION="${MIN_GO_VERSION:-1.25.10}"
+MIN_GO_VERSION="${_ENV_MIN_GO_VERSION:-$MIN_GO_VERSION}"
 GO_VERSION="$(go env GOVERSION 2>/dev/null | sed 's/^go//')"
 if [[ -z "$GO_VERSION" ]]; then
   echo "ERROR: Go not found on PATH (need >= $MIN_GO_VERSION)." >&2
@@ -67,21 +68,27 @@ declare -A CC_PREFIX=(
 
 ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64}"
 
-# Records the rclone version baked into the current jniLibs outputs. The CI
-# cache restores both .rclone-build and jniLibs, so without this gate the
-# ~5-min cross-compile re-runs every job and overwrites the restored binaries.
+# Records what the current jniLibs outputs were built from. The CI cache
+# restores both .rclone-build and jniLibs, so without this gate the ~5-min
+# cross-compile re-runs every job and overwrites the restored binaries.
+# The stamp covers everything that changes the binary: rclone version, the
+# pinned commit, the Go toolchain actually used, the NDK and this script. A
+# change to any of them rebuilds, so a stale cached binary is never reused.
 STAMP_FILE="$OUT_BASE/.rclone-version"
+SCRIPT_SHA="$(sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1)"
+# Keep "go=" last: rclone-build/build.gradle.kts compares everything before it.
+STAMP="rclone=$RCLONE_VERSION commit=$RCLONE_COMMIT ndk=$NDK_VERSION minsdk=$MIN_SDK script=$SCRIPT_SHA go=$GO_VERSION"
 
 # Up-to-date skip: bail before cloning when every requested ABI's librclone.so
-# already exists AND the stamp records the current RCLONE_VERSION. Set
-# FORCE_REBUILD=1 to bypass (e.g. after changing build flags without a bump).
+# already exists AND the stamp matches exactly. Set FORCE_REBUILD=1 to bypass
+# (releases always do).
 if [[ "${FORCE_REBUILD:-}" != "1" ]]; then
   all_present=1
   for abi in $ABIS; do
     [[ -f "$OUT_BASE/$abi/librclone.so" ]] || { all_present=0; break; }
   done
   if [[ "$all_present" == "1" && -f "$STAMP_FILE" \
-        && "$(cat "$STAMP_FILE")" == "$RCLONE_VERSION" ]]; then
+        && "$(cat "$STAMP_FILE")" == "$STAMP" ]]; then
     echo ">> librclone.so up to date for $RCLONE_VERSION (all ABIs present), skipping"
     exit 0
   fi
@@ -94,6 +101,16 @@ if [[ ! -d "$BUILD_DIR/rclone" ]]; then
 fi
 
 cd "$BUILD_DIR/rclone"
+# A clone left over from an earlier pin (e.g. v1.74.2 after a bump) is not a
+# tampered tree, just stale: discard it and clone the pinned tag fresh. The
+# integrity gate below still runs on the fresh clone, so a moved tag still fails.
+if [[ "$(git rev-parse HEAD 2>/dev/null)" != "$RCLONE_COMMIT" ]]; then
+  echo ">> Cached rclone clone is not at $RCLONE_COMMIT; re-cloning $RCLONE_VERSION"
+  cd "$BUILD_DIR"
+  rm -rf "$BUILD_DIR/rclone"
+  git clone --depth 1 --branch "$RCLONE_VERSION" https://github.com/rclone/rclone.git "$BUILD_DIR/rclone"
+  cd "$BUILD_DIR/rclone"
+fi
 # Integrity gate: the build compiles the WORKING TREE, not a commit object, so
 # verifying HEAD alone is not enough — a cached clone could be checked out at the
 # pinned commit yet have a dirty/tampered tree. We therefore require all three:
@@ -135,6 +152,6 @@ done
 
 # Stamp the version the outputs were built from, so the next run (incl. a
 # cache-restored CI job) can skip the cross-compile when nothing changed.
-printf '%s\n' "$RCLONE_VERSION" > "$STAMP_FILE"
+printf '%s\n' "$STAMP" > "$STAMP_FILE"
 
 echo ">> Done. Built ABIs: $ABIS at rclone $VERSION_TAG"
