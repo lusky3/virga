@@ -53,6 +53,9 @@ internal class SystemOAuthFlow(
     /** Add-sheet session active when [start] registered the pending OAuth flow. */
     private var pendingAddSessionId: Long = 0L
 
+    /** Monotonic epoch bumped by [cancel] to invalidate any in-flight [onResult] exchange. */
+    private var cancelEpoch: Long = 0L
+
     /**
      * Starts the OAuth flow for [provider]; the authorize URL surfaces via [onLaunchUrl].
      * Set [isReauth] = true when re-authenticating an existing remote so the result
@@ -133,6 +136,7 @@ internal class SystemOAuthFlow(
      * badge intact so a re-auth can be retried.
      */
     fun cancel() {
+        cancelEpoch++
         oauthStore.clear()
         transient.update {
             it.copy(
@@ -187,110 +191,84 @@ internal class SystemOAuthFlow(
     }
 
     suspend fun onResult(result: OAuthResult) {
-        when (result) {
-            is OAuthResult.Error -> {
-                // Only tear down the in-flight auth for an error whose state matches
-                // the pending one. consume() validates + clears atomically, so an
-                // error redirect injected by another app (missing or non-matching
-                // state) is a no-op against an unrelated pending flow.
-                val state = result.state
-                val consumed = if (state != null) oauthStore.consume(state) else null
-                if (consumed != null) {
-                    // Re-auth failure: clear the in-progress flag but leave needsReauth
-                    // set so the badge stays visible (the user still needs to re-auth).
-                    if (consumed.isReauth) onReauthComplete(consumed.remoteName, false)
-                    transient.update {
-                        it.copy(
-                            oauthInProgress = false,
-                            message = context.getString(
-                                R.string.remotes_msg_sign_in_failed,
-                                friendlyOAuthError(result.message),
-                            ),
-                        )
-                    }
-                } else {
-                    // Unmatched / state-less error (e.g. a fabricated redirect injected
-                    // by another app). Don't disturb the pending auth — the genuine
-                    // redirect still completes via the Success path — but clear the
-                    // spinner so a stuck oauthInProgress can't trap the UI forever.
-                    transient.update { it.copy(oauthInProgress = false) }
-                }
-            }
-            is OAuthResult.Success -> {
-                val pending = oauthStore.consume(result.state)
-                if (pending == null || pending.remoteName.isBlank()) {
-                    transient.value = transient.value.copy(
-                        oauthInProgress = false,
-                        message = context.getString(R.string.remotes_msg_state_mismatch),
-                    )
-                    return
-                }
-                val completedSessionId = pendingAddSessionId
-                val remoteName = pending.remoteName
-                val tokenResult = tokenExchanger.exchange(pending, result.code)
-                val tokenJson = tokenResult.getOrElse { error ->
-                    if (pending.isReauth) onReauthComplete(remoteName, false)
-                    transient.value = transient.value.copy(
-                        oauthInProgress = false,
-                        message = error.toUserMessage(),
-                    )
-                    return
-                }
-                // Some backends (OneDrive) need extra config derived from the
-                // token (drive_id/drive_type) before the remote can list.
-                val extras = tokenExchanger.providerConfigExtras(pending.provider, tokenJson).getOrElse { error ->
-                    if (pending.isReauth) onReauthComplete(remoteName, false)
-                    transient.value = transient.value.copy(
-                        oauthInProgress = false,
-                        message = error.toUserMessage(),
-                    )
-                    return
-                }
-                val createResult = repository.addRemote(
-                    name = remoteName,
-                    type = pending.provider.type,
-                    params = mapOf(
-                        "token" to tokenJson,
-                        "client_id" to pending.clientId,
-                    ) + extras,
-                )
-                if (createResult.isSuccess) {
-                    if (pending.isReauth) {
-                        // Token refreshed: clear the re-auth flag so the badge goes away.
-                        runCatching { repository.setNeedsReauth(remoteName, false) }
-                        onReauthComplete(remoteName, true)
-                    } else {
-                        pendingRemoteResult.created(remoteName)
-                        onAccountAdded(remoteName, completedSessionId)
-                    }
-                } else {
-                    if (pending.isReauth) onReauthComplete(remoteName, false)
-                }
-                val connectivityWarning = if (createResult.isSuccess) {
-                    val connResult = repository.testConnectivity(remoteName)
-                    connResult.isFailure
-                } else false
-                transient.value = transient.value.copy(
-                    oauthInProgress = false,
-                    message = if (createResult.isSuccess) {
-                        if (pending.isReauth) {
-                            context.getString(R.string.remotes_msg_reauth_success, remoteName)
-                        } else if (connectivityWarning) {
-                            context.getString(R.string.remotes_msg_connectivity_warning, remoteName)
-                        } else {
-                            context.getString(
-                                R.string.remotes_msg_added_remote,
-                                pending.provider.displayName,
-                                remoteName,
-                            )
-                        }
-                    } else {
-                        createResult.exceptionOrNull()?.toUserMessage()
-                            ?: context.getString(R.string.remotes_msg_could_not_save)
-                    },
-                )
-            }
+        if (result is OAuthResult.Success) {
+            handleSuccessResult(result)
+            return
         }
+        val err = result as OAuthResult.Error
+        val consumed = err.state?.let { oauthStore.consume(it) }
+        if (consumed != null) {
+            if (consumed.isReauth) onReauthComplete(consumed.remoteName, false)
+            val msg = context.getString(R.string.remotes_msg_sign_in_failed, friendlyOAuthError(err.message))
+            transient.update { it.copy(oauthInProgress = false, message = msg) }
+        } else {
+            transient.update { it.copy(oauthInProgress = false) }
+        }
+    }
+
+    private suspend fun handleSuccessResult(result: OAuthResult.Success) {
+        val pending = oauthStore.consume(result.state)
+        if (pending == null || pending.remoteName.isBlank()) {
+            val msg = context.getString(R.string.remotes_msg_state_mismatch)
+            transient.update { it.copy(oauthInProgress = false, message = msg) }
+            return
+        }
+        val completedSessionId = pendingAddSessionId
+        val epoch = cancelEpoch
+        val paramsResult = tokenExchanger.exchange(pending, result.code).fold(
+            onSuccess = { tokenJson ->
+                if (epoch != cancelEpoch) return
+                tokenExchanger.providerConfigExtras(pending.provider, tokenJson)
+                    .map { extras -> mapOf("token" to tokenJson, "client_id" to pending.clientId) + extras }
+            },
+            onFailure = { Result.failure(it) },
+        )
+        if (epoch != cancelEpoch) return
+        val params = paramsResult.getOrElse { error ->
+            if (pending.isReauth) onReauthComplete(pending.remoteName, false)
+            transient.update { it.copy(oauthInProgress = false, message = error.toUserMessage()) }
+            return
+        }
+        val createResult = repository.addRemote(pending.remoteName, pending.provider.type, params)
+        finalizeRemoteSave(pending, createResult, completedSessionId, epoch)
+    }
+
+    private suspend fun finalizeRemoteSave(
+        pending: OAuthTokenExchanger.PendingAuth,
+        createResult: Result<Unit>,
+        completedSessionId: Long,
+        epoch: Long,
+    ) {
+        if (epoch != cancelEpoch) return
+        val remoteName = pending.remoteName
+        if (createResult.isSuccess) {
+            if (pending.isReauth) {
+                runCatching { repository.setNeedsReauth(remoteName, false) }
+                onReauthComplete(remoteName, true)
+            } else {
+                pendingRemoteResult.created(remoteName)
+                onAccountAdded(remoteName, completedSessionId)
+            }
+        } else if (pending.isReauth) {
+            onReauthComplete(remoteName, false)
+        }
+        val connectivityWarning = createResult.isSuccess && repository.testConnectivity(remoteName).isFailure
+        if (epoch != cancelEpoch) return
+        val msg = saveOutcomeMessage(pending, createResult, connectivityWarning)
+        transient.update { it.copy(oauthInProgress = false, message = msg) }
+    }
+
+    private fun saveOutcomeMessage(
+        pending: OAuthTokenExchanger.PendingAuth,
+        createResult: Result<Unit>,
+        connectivityWarning: Boolean,
+    ): String = when {
+        createResult.isFailure ->
+            createResult.exceptionOrNull()?.toUserMessage()
+                ?: context.getString(R.string.remotes_msg_could_not_save)
+        pending.isReauth -> context.getString(R.string.remotes_msg_reauth_success, pending.remoteName)
+        connectivityWarning -> context.getString(R.string.remotes_msg_connectivity_warning, pending.remoteName)
+        else -> context.getString(R.string.remotes_msg_added_remote, pending.provider.displayName, pending.remoteName)
     }
 }
 

@@ -9,6 +9,7 @@ import app.lusk.virga.core.rclone.api.RcApiClient
 import app.lusk.virga.core.rclone.oauth.DaemonOAuthOrchestrator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -62,6 +63,8 @@ internal class DaemonOAuthFlow(
     private val onAccountAdded: (remoteName: String, sessionId: Long) -> Unit = { _, _ -> },
     /** Supplies the active Add-sheet session ID when [start] begins. */
     private val currentAddSessionId: () -> Long = { 0L },
+    /** Supplies existing remote names before [start] so failed adds never delete pre-existing remotes. */
+    private val existingRemoteNames: () -> Set<String> = { emptySet() },
 ) {
 
     /** String resolution stays with the VM, which owns the Android Context. */
@@ -73,7 +76,15 @@ internal class DaemonOAuthFlow(
         fun enterNameFirst(): String
     }
 
+    private data class RunContext(
+        val request: DaemonOAuthStartRequest,
+        val addSessionId: Long,
+        val runId: Long,
+        val existedBefore: Boolean,
+    )
+
     private var orchestrator: DaemonOAuthOrchestrator? = null
+    private var activeJob: Job? = null
     private var latestRunId: Long = 0L
 
     /**
@@ -101,31 +112,31 @@ internal class DaemonOAuthFlow(
         val addSessionId = request.addSessionId ?: currentAddSessionId()
         if (!acceptStart(request)) return
         val runId = ++latestRunId
+        val existedBefore = request.name.trim() in existingRemoteNames()
+        val ctx = RunContext(request, addSessionId, runId, existedBefore)
         transient.update { it.copy(oauthInProgress = true, message = null) }
-        scope.launch { executeRun(request, addSessionId, runId, this) }
+        activeJob = scope.launch { executeRun(ctx, this) }
     }
 
     private suspend fun executeRun(
-        request: DaemonOAuthStartRequest,
-        addSessionId: Long,
-        runId: Long,
+        ctx: RunContext,
         runScope: CoroutineScope,
     ) {
         try {
-            val terminal = runOAuthBlock(request, runScope)
+            val terminal = runOAuthBlock(ctx.request, runScope)
             if (terminal is DaemonOAuthOrchestrator.State.Complete) {
-                handleComplete(terminal.remoteName, request.isReauth, addSessionId, runId)
+                handleComplete(terminal.remoteName, ctx)
             } else {
-                handleNonComplete(terminal, request, runId)
+                handleNonComplete(terminal, ctx)
             }
         } catch (e: Throwable) {
-            if (request.isReauth) onReauthComplete(request.name.trim(), false)
+            if (ctx.request.isReauth) onReauthComplete(ctx.request.name.trim(), false)
             if (e is CancellationException) throw e
-            if (runId == latestRunId) {
+            if (ctx.runId == latestRunId) {
                 transient.update { it.copy(oauthInProgress = false, message = e.toUserMessage()) }
             }
         } finally {
-            if (runId == latestRunId) {
+            if (ctx.runId == latestRunId) {
                 transient.update {
                     it.copy(
                         oauthInProgress = false,
@@ -137,6 +148,7 @@ internal class DaemonOAuthFlow(
                     )
                 }
                 orchestrator = null
+                activeJob = null
             }
         }
     }
@@ -213,25 +225,23 @@ internal class DaemonOAuthFlow(
 
     private suspend fun handleComplete(
         remoteName: String,
-        isReauth: Boolean,
-        addSessionId: Long,
-        runId: Long,
+        ctx: RunContext,
     ) {
         val connResult = repository.testConnectivity(remoteName)
         runCatching { repository.refresh() }
-        if (isReauth) {
+        if (ctx.request.isReauth) {
             runCatching { repository.setNeedsReauth(remoteName, false) }
             onReauthComplete(remoteName, true)
         } else {
             pendingRemoteResult.created(remoteName)
-            if (runId == latestRunId) onAccountAdded(remoteName, addSessionId)
+            if (ctx.runId == latestRunId) onAccountAdded(remoteName, ctx.addSessionId)
         }
         val msg = when {
-            isReauth -> strings.reauthSuccess(remoteName)
+            ctx.request.isReauth -> strings.reauthSuccess(remoteName)
             connResult.isFailure -> strings.connectivityWarning(remoteName)
             else -> strings.addedRemote(remoteName)
         }
-        if (runId == latestRunId) {
+        if (ctx.runId == latestRunId) {
             transient.update {
                 it.copy(
                     oauthInProgress = false,
@@ -245,17 +255,18 @@ internal class DaemonOAuthFlow(
 
     private suspend fun handleNonComplete(
         terminal: DaemonOAuthOrchestrator.State,
-        request: DaemonOAuthStartRequest,
-        runId: Long,
+        ctx: RunContext,
     ) {
-        if (!request.isReauth) runCatching { repository.deleteRemote(request.name.trim()) }
-        if (request.isReauth) onReauthComplete(request.name.trim(), false)
+        if (!ctx.request.isReauth && !ctx.existedBefore) {
+            runCatching { repository.deleteRemote(ctx.request.name.trim()) }
+        }
+        if (ctx.request.isReauth) onReauthComplete(ctx.request.name.trim(), false)
         val msg = when (terminal) {
             is DaemonOAuthOrchestrator.State.Failed -> terminal.message
             DaemonOAuthOrchestrator.State.TimedOut -> strings.oauthTimedOut()
             else -> null
         }
-        if (runId == latestRunId) {
+        if (ctx.runId == latestRunId) {
             transient.update {
                 it.copy(
                     oauthInProgress = false,
@@ -288,6 +299,7 @@ internal class DaemonOAuthFlow(
 
     fun cancel() {
         orchestrator?.cancel()
+        activeJob?.cancel()
     }
 
     private companion object {

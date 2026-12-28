@@ -26,12 +26,14 @@ import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 
@@ -273,8 +275,16 @@ class AddAccountRoutingViewModelTest {
             runCurrent()
             vm.cancelOAuth()
             verify { orchestrator.cancel() }
+            advanceUntilIdle()
+            assertThat(vm.uiState.value.oauthInProgress).isFalse()
 
+            // Emitting Complete after cancel must not mark an account added.
             states.value = DaemonOAuthOrchestrator.State.Complete("fdroid-drive")
+            advanceUntilIdle()
+            assertThat(vm.uiState.value.addedRemoteName).isNull()
+
+            // A fresh run completes normally and closes the sheet.
+            vm.startDaemonOAuth(type = "drive", name = "fdroid-drive")
             advanceUntilIdle()
             assertThat(vm.uiState.value.addedRemoteName).isEqualTo("fdroid-drive")
             assertThat(vm.uiState.value.addSheetOpen).isFalse()
@@ -613,7 +623,11 @@ class AddAccountRoutingViewModelTest {
             }
             coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
             coEvery { repository.refresh() } coAnswers {
-                if (refreshCalls++ == 0) Result.success(Unit) else refreshGate.await()
+                if (refreshCalls++ == 0) {
+                    Result.success(Unit)
+                } else {
+                    withContext(NonCancellable) { refreshGate.await() }
+                }
             }
             val vm = createViewModel(fdroidBlankConfig())
             vm.daemonOAuthOrchestratorFactory = { if (calls++ == 0) orchA else orchB }
@@ -723,6 +737,146 @@ class AddAccountRoutingViewModelTest {
             assertThat(startSlot.captured.isReauth).isTrue()
             assertThat(blockThrewOnCancel).isTrue()
             assertThat(vm.uiState.value.reauthInProgress).doesNotContain("fdroid-drive")
+            collector.cancel()
+        }
+
+    @Test
+    fun `stale submitEdit success and failure do not close or corrupt a newer edit session`() =
+        runTest(mainDispatcher.dispatcher) {
+            val updateGateA = CompletableDeferred<Result<Unit>>()
+            val updateGateB = CompletableDeferred<Result<Unit>>()
+            coEvery { repository.providers() } returns sampleProviders()
+            coEvery { repository.getRemoteParams("s3-a") } returns Result.success(
+                mapOf("type" to "s3", "access_key_id" to "EXAMPLE_A"),
+            )
+            coEvery { repository.getRemoteParams("s3-b") } returns Result.success(
+                mapOf("type" to "s3", "access_key_id" to "EXAMPLE_B"),
+            )
+            coEvery { repository.updateRemote("s3-a", any(), any()) } coAnswers { updateGateA.await() }
+            coEvery { repository.updateRemote("s3-b", any(), any()) } coAnswers { updateGateB.await() }
+            val vm = createViewModel(builtInConfig())
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // Start edit on s3-a and submit a change that suspends.
+            vm.beginEditRemote("s3-a")
+            advanceUntilIdle()
+            vm.submitEdit("s3-a", mapOf("access_key_id" to "EXAMPLE_A_NEW")) { _, _ -> }
+            runCurrent()
+
+            // Dismiss s3-a and open s3-b.
+            vm.dismissEditRemote()
+            vm.beginEditRemote("s3-b")
+            advanceUntilIdle()
+            vm.updateEditDraft { it.copy(values = it.values + ("access_key_id" to "EXAMPLE_B_TYPED")) }
+            runCurrent()
+
+            // Delayed success of s3-a must NOT close s3-b or wipe its draft.
+            updateGateA.complete(Result.success(Unit))
+            advanceUntilIdle()
+            assertThat(vm.uiState.value.editMode?.remoteName).isEqualTo("s3-b")
+            assertThat(vm.uiState.value.editDraft.values["access_key_id"]).isEqualTo("EXAMPLE_B_TYPED")
+
+            // Now submit s3-b, dismiss, reopen s3-a, and fail s3-b -> error must NOT land in s3-a.
+            vm.submitEdit("s3-b", mapOf("access_key_id" to "EXAMPLE_B_TYPED")) { _, _ -> }
+            runCurrent()
+            vm.dismissEditRemote()
+            vm.beginEditRemote("s3-a")
+            advanceUntilIdle()
+
+            updateGateB.complete(Result.failure(RuntimeException("s3-b failed")))
+            advanceUntilIdle()
+            assertThat(vm.uiState.value.editMode?.remoteName).isEqualTo("s3-a")
+            assertThat(vm.uiState.value.editDraft.error).isNull()
+            collector.cancel()
+        }
+
+    @Test
+    fun `cancelOAuth during suspended daemon startup cancels setup job before orchestrator starts`() =
+        runTest(mainDispatcher.dispatcher) {
+            val startupGate = CompletableDeferred<Unit>()
+            var orchestratorCreated = false
+            coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+                startupGate.await()
+                firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            }
+            val vm = createViewModel(fdroidBlankConfig())
+            vm.daemonOAuthOrchestratorFactory = {
+                orchestratorCreated = true
+                mockk(relaxUnitFun = true)
+            }
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.startDaemonOAuth(type = "drive", name = "my-drive")
+            runCurrent()
+            vm.cancelOAuth()
+            startupGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertThat(orchestratorCreated).isFalse()
+            assertThat(vm.uiState.value.oauthInProgress).isFalse()
+            collector.cancel()
+        }
+
+    @Test
+    fun `cancelled daemon add with existing remote name does not delete the existing remote`() =
+        runTest(mainDispatcher.dispatcher) {
+            remotesFlow.value = listOf(Remote("drive1", "drive"))
+            val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(DaemonOAuthOrchestrator.State.Cancelled)
+            val orchestrator: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) {
+                every { state } returns states
+            }
+            coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+                firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            }
+            val vm = createViewModel(fdroidBlankConfig())
+            vm.daemonOAuthOrchestratorFactory = { orchestrator }
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.startDaemonOAuth(type = "drive", name = "drive1")
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { repository.deleteRemote(any()) }
+            collector.cancel()
+        }
+
+    @Test
+    fun `cancelOAuth during SystemOAuth token exchange invalidates result and preserves draft`() =
+        runTest(mainDispatcher.dispatcher) {
+            val exchangeGate = CompletableDeferred<Result<String>>()
+            every { tokenExchanger.authorizeUrl(any()) } returns "https://accounts.example/auth"
+            coEvery { tokenExchanger.exchange(any(), any()) } coAnswers { exchangeGate.await() }
+            coEvery { tokenExchanger.providerConfigExtras(any(), any()) } returns Result.success(emptyMap())
+            coEvery { repository.addRemote(any(), any(), any()) } returns Result.success(Unit)
+            val vm = createViewModel(builtInConfig())
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.openAddSheet()
+            vm.startOAuth(OAuthProviders.GoogleDrive, "cancelled-drive")
+            advanceUntilIdle()
+            val pendingSlot = slot<OAuthTokenExchanger.PendingAuth>()
+            verify { tokenExchanger.authorizeUrl(capture(pendingSlot)) }
+
+            // Redirect arrives and suspends inside tokenExchanger.exchange().
+            store.emit(OAuthResult.Success(state = pendingSlot.captured.state, code = "EXAMPLE_CODE"))
+            runCurrent()
+
+            // User taps Cancel and edits a replacement draft while exchange is still in flight.
+            vm.cancelOAuth()
+            vm.updateAddDraft { it.copy(name = "replacement-draft") }
+            runCurrent()
+
+            // In-flight exchange completes: must not save remote or close/wipe replacement draft.
+            exchangeGate.complete(Result.success("""{"access_token":"EXAMPLE_TK"}"""))
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { repository.addRemote(any(), any(), any()) }
+            assertThat(vm.uiState.value.addSheetOpen).isTrue()
+            assertThat(vm.uiState.value.addDraft.name).isEqualTo("replacement-draft")
+            assertThat(vm.uiState.value.addedRemoteName).isNull()
             collector.cancel()
         }
 }

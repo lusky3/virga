@@ -160,6 +160,9 @@ class RemotesViewModel @Inject constructor(
     /** Monotonic Add-sheet session counter so stale completions cannot close a newer draft. */
     private var addSessionId: Long = 0L
 
+    /** Monotonic Edit-sheet session counter so stale saves cannot close or corrupt a newer edit. */
+    private var editSessionId: Long = 0L
+
     /** Classification of a backend type for routing the Add-remote flow. */
     fun setupKindFor(type: String): SetupKind =
         resolveSetupKind(type, catalog, oauthConfig, customClientIdsFlow.value.orEmpty())
@@ -208,6 +211,11 @@ class RemotesViewModel @Inject constructor(
     private fun recordAddDraftError(error: String?, sessionId: Long) {
         if (sessionId != addSessionId || error == null) return
         transient.update { it.copy(addDraft = it.addDraft.copy(error = error)) }
+    }
+
+    private fun recordEditDraftError(error: String?, sessionId: Long) {
+        if (sessionId != editSessionId || error == null) return
+        transient.update { it.copy(editDraft = it.editDraft.copy(error = error)) }
     }
 
     /** Quota fetch results, in-flight set, and the refresh epoch, kept in one flow
@@ -274,6 +282,7 @@ class RemotesViewModel @Inject constructor(
      * and the remote params are available.
      */
     fun beginEditRemote(name: String) {
+        val sessionId = ++editSessionId
         viewModelScope.launch {
             transient.update { it.copy(editLoading = true) }
             val typeResult = runCatching {
@@ -307,30 +316,33 @@ class RemotesViewModel @Inject constructor(
                     passwordKeys = passwordKeys,
                 )
             }
-            val editMode = typeResult.getOrNull()
-            val error = typeResult.exceptionOrNull()?.toUserMessage()
-            val initialEditDraft = if (editMode != null) {
-                EditRemoteDraft(
-                    values = editMode.loadedParams.filterKeys { k ->
-                        k != "type" && k !in editMode.passwordKeys
-                    },
-                    seededForRemote = editMode.remoteName,
-                )
-            } else {
-                EditRemoteDraft()
-            }
-            transient.update {
-                it.copy(
-                    editLoading = false,
-                    editMode = editMode,
-                    editDraft = initialEditDraft,
-                    message = error,
-                )
+            if (sessionId == editSessionId) {
+                val editMode = typeResult.getOrNull()
+                val error = typeResult.exceptionOrNull()?.toUserMessage()
+                val initialEditDraft = if (editMode != null) {
+                    EditRemoteDraft(
+                        values = editMode.loadedParams.filterKeys { k ->
+                            k != "type" && k !in editMode.passwordKeys
+                        },
+                        seededForRemote = editMode.remoteName,
+                    )
+                } else {
+                    EditRemoteDraft()
+                }
+                transient.update {
+                    it.copy(
+                        editLoading = false,
+                        editMode = editMode,
+                        editDraft = initialEditDraft,
+                        message = error,
+                    )
+                }
             }
         }
     }
 
     fun dismissEditRemote() {
+        editSessionId++
         transient.update { it.copy(editMode = null, editDraft = EditRemoteDraft()) }
     }
 
@@ -348,6 +360,7 @@ class RemotesViewModel @Inject constructor(
             onResult(false, "No edit session active.")
             return
         }
+        val sessionId = editSessionId
         viewModelScope.launch {
             val passwordKeys = snapshot.passwordKeys
             val loaded = snapshot.loadedParams
@@ -364,6 +377,7 @@ class RemotesViewModel @Inject constructor(
             // Nothing edited → don't acquire the exclusive config lock (which would also
             // fail with a confusing "stop running syncs" error if a sync is active).
             if (changed.isEmpty()) {
+                editSessionId++
                 transient.update {
                     it.copy(
                         editMode = null,
@@ -375,17 +389,32 @@ class RemotesViewModel @Inject constructor(
             } else {
                 val sensitiveAmongChanged = changed.keys.intersect(passwordKeys)
                 val result = repository.updateRemote(name, changed, sensitiveAmongChanged)
-                if (result.isSuccess) {
-                    transient.update {
-                        it.copy(
-                            editMode = null,
-                            editDraft = EditRemoteDraft(),
-                            message = context.getString(R.string.remotes_msg_remote_updated, name),
-                        )
-                    }
-                }
-                onResult(result.isSuccess, result.exceptionOrNull()?.toUserMessage())
+                val errorMsg = result.exceptionOrNull()?.toUserMessage()
+                applyEditResult(name, sessionId, result.isSuccess, errorMsg)
+                onResult(result.isSuccess, errorMsg)
             }
+        }
+    }
+
+    private fun applyEditResult(
+        name: String,
+        sessionId: Long,
+        success: Boolean,
+        errorMsg: String?,
+    ) {
+        if (success) {
+            if (sessionId == editSessionId) {
+                editSessionId++
+                transient.update {
+                    it.copy(
+                        editMode = null,
+                        editDraft = EditRemoteDraft(),
+                        message = context.getString(R.string.remotes_msg_remote_updated, name),
+                    )
+                }
+            }
+        } else {
+            recordEditDraftError(errorMsg, sessionId)
         }
     }
 
@@ -887,6 +916,7 @@ class RemotesViewModel @Inject constructor(
         onReauthComplete = { name, _ -> clearReauthInProgress(name) },
         onAccountAdded = ::markAccountAdded,
         currentAddSessionId = { addSessionId },
+        existingRemoteNames = { uiState.value.remotes.map { it.name }.toSet() },
     )
 
     /** Bundled (Custom Tabs + PKCE) OAuth flow — see [SystemOAuthFlow]. */

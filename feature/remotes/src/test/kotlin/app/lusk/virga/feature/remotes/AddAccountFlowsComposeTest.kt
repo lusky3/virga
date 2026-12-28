@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import app.lusk.virga.core.common.dispatchers.DispatcherProvider
 import app.lusk.virga.core.common.model.Remote
 import app.lusk.virga.core.common.model.RemoteOption
@@ -300,18 +301,11 @@ class AddAccountFlowsComposeTest {
         composeRule.waitForIdle()
         assertThat(vm.uiState.value.addDraft.type).isEqualTo("sftp")
 
-        composeRule.onNodeWithText("host").performScrollTo().performClick()
+        composeRule.onNodeWithText("host").performScrollTo().performTextInput("files.example.org")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("host").performTextInput("files.example.org")
-        composeRule.waitForIdle()
-        assertThat(vm.uiState.value.addDraft.typedValues).containsKey("host")
-        assertThat(vm.uiState.value.addDraft.typedValues["host"]).isNotEmpty()
-        assertThat(vm.uiState.value.addDraft.typedValues["host"]).startsWith("files")
         assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
 
-        composeRule.onNodeWithText("pass").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("pass").performTextInput("EXAMPLE_CRED_ROTATE")
+        composeRule.onNodeWithText("pass").performScrollTo().performTextReplacement("EXAMPLE_CRED_ROTATE")
         composeRule.waitForIdle()
 
         assertThat(vm.uiState.value.addDraft.name).isEqualTo("my-sftp")

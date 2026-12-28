@@ -209,9 +209,7 @@ internal fun BoundEditRemoteDialog(
             onDismiss = viewModel::dismissEditRemote,
             onEditConfirm = { values ->
                 viewModel.updateEditDraft { it.copy(error = null) }
-                viewModel.submitEdit(editMode.remoteName, values) { success, error ->
-                    if (!success) viewModel.updateEditDraft { it.copy(error = error) }
-                }
+                viewModel.submitEdit(editMode.remoteName, values) { _, _ -> }
             },
             onManualConfirm = { _, _, _ -> },
             onOAuth = { _, _ -> },
