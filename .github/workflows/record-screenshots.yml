@@ -6,8 +6,6 @@ name: Record screenshots
 
 on:
   workflow_dispatch:
-  push:
-    branches: [fix/accessibility]
 
 permissions:
   contents: read
