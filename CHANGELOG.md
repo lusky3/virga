@@ -6,7 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- Adding Google Drive, OneDrive, and Dropbox accounts now works without built-in
+  OAuth client IDs (including on F-Droid builds) by routing to rclone sign-in
+  with optional custom client credentials, and custom OAuth keys can be entered
+  from the provider picker even when built-in keys exist.
+- The standalone Add Cloud Account screen no longer closes immediately when
+  existing accounts finish loading, and now shows sign-in errors, field prompts,
+  and a cancel option while signing in.
+- Rotating the device keeps the Add/Edit Cloud Account sheet open with typed
+  fields preserved in ViewModel memory (never written to saved instance state).
+- Editing an existing account no longer pre-fills fields marked sensitive.
 
 ## [0.3.1] - 2026-06-27
 

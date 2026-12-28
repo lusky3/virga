@@ -43,6 +43,8 @@ internal class SystemOAuthFlow(
      * daemon OAuth path instead of Custom Tabs. See [ByoGoogleDaemonCallback].
      */
     private val onDaemonOAuth: ByoGoogleDaemonCallback = { _, _, _, _, _ -> },
+    /** Called when a non-reauth OAuth flow successfully adds a new remote. */
+    private val onAccountAdded: (remoteName: String) -> Unit = {},
 ) {
 
     /**
@@ -237,6 +239,7 @@ internal class SystemOAuthFlow(
                         onReauthComplete(remoteName, true)
                     } else {
                         pendingRemoteResult.created(remoteName)
+                        onAccountAdded(remoteName)
                     }
                 } else {
                     if (pending.isReauth) onReauthComplete(remoteName, false)

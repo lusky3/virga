@@ -25,7 +25,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -43,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -53,7 +51,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lusk.virga.core.common.model.Remote
 import app.lusk.virga.core.designsystem.component.EmptyState
 import app.lusk.virga.core.designsystem.theme.VirgaSpacing
-import app.lusk.virga.feature.remotes.oauth.launchCustomTab
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,11 +63,8 @@ fun RemotesScreen(
     val launchUrl by viewModel.launchUrl.collectAsStateWithLifecycle()
     val providersLoaded by viewModel.providers.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val context = LocalContext.current
-    var showAdd by remember { mutableStateOf(false) }
     var remoteToDelete by remember { mutableStateOf<Remote?>(null) }
     var remoteToDedupe by remember { mutableStateOf<Remote?>(null) }
-    var manualError by remember { mutableStateOf<String?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
     // Passphrase stashed between the export-dialog confirm and the launcher callback.
     // Null → raw export; non-null → encrypted. Zeroed in the launcher callback.
@@ -84,12 +78,9 @@ fun RemotesScreen(
     val listState = rememberLazyListState()
     val fabExpanded by remember { derivedStateOf { !listState.canScrollBackward } }
 
-    LaunchedEffect(launchUrl) {
-        launchUrl?.let { url ->
-            launchCustomTab(context, url)
-            viewModel.onLaunchUrlConsumed()
-            showAdd = false
-        }
+    ObserveOAuthLaunchUrl(launchUrl = launchUrl, onConsumed = viewModel::onLaunchUrlConsumed)
+    LaunchedEffect(state.addedRemoteName) {
+        if (state.addedRemoteName != null) viewModel.consumeAddedRemote()
     }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -130,15 +121,13 @@ fun RemotesScreen(
         stagedSingleExportRedacted = false
     }
 
-    LaunchedEffect(state.message) {
-        state.message?.let { msg ->
-            // L5: clear BEFORE showing so a nav-away (which cancels showSnackbar)
-            // can't leave the message set and replay it on return.
-            viewModel.clearMessage()
-            snackbar.showSnackbar(msg)
-        }
-    }
+    ObserveRemotesMessage(
+        message = state.message,
+        snackbar = snackbar,
+        onClear = viewModel::clearMessage,
+    )
 
+    val sheetOverlayOpen = state.addSheetOpen || state.editMode != null
     Scaffold(
         topBar = {
             TopAppBar(
@@ -156,40 +145,20 @@ fun RemotesScreen(
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { if (!sheetOverlayOpen) SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { manualError = null; showAdd = true },
+                onClick = viewModel::openAddSheet,
                 expanded = fabExpanded,
                 icon = { Icon(Icons.Filled.Add, contentDescription = null) },
                 text = { Text(stringResource(R.string.remotes_fab_label)) },
             )
         },
     ) { padding ->
-        val oauthProgressCd = stringResource(R.string.remotes_cd_oauth_progress)
         val loadingCd = stringResource(R.string.remotes_cd_loading)
 
-        if (state.oauthInProgress) {
-            // Modal so it can't be hidden behind the remote list, and so the Cancel
-            // escape hatch is always reachable: a dismissed Custom Tab delivers no
-            // redirect, so without a way out the flow would hang forever (no onResult
-            // arrives to clear oauthInProgress). Dismiss == cancel.
-            AlertDialog(
-                onDismissRequest = { viewModel.cancelOAuth() },
-                title = { Text(stringResource(R.string.remotes_oauth_in_progress)) },
-                text = {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = oauthProgressCd },
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.cancelOAuth() }) {
-                        Text(stringResource(R.string.remotes_oauth_cancel))
-                    }
-                },
-            )
+        if (shouldShowOAuthProgressDialog(state)) {
+            OAuthInProgressDialog(onCancel = viewModel::cancelOAuth)
         }
 
         PullToRefreshBox(
@@ -215,7 +184,7 @@ fun RemotesScreen(
                         title = stringResource(R.string.remotes_empty_title),
                         body = stringResource(R.string.remotes_empty_body),
                         action = {
-                            Button(onClick = { manualError = null; showAdd = true }) {
+                            Button(onClick = viewModel::openAddSheet) {
                                 Text(stringResource(R.string.remotes_empty_action_add))
                             }
                             TextButton(onClick = { importLauncher.launch("*/*") }) {
@@ -370,25 +339,11 @@ fun RemotesScreen(
     }
 
     state.editMode?.let { editMode ->
-        AddRemoteDialog(
+        BoundEditRemoteDialog(
+            viewModel = viewModel,
+            state = state,
             editMode = editMode,
-            oauthProviders = emptyList(),
-            error = manualError,
-            customClientIds = state.customClientIds,
-            onEnsureProviders = { viewModel.ensureProvidersLoaded() },
-            allOptionsForBackend = { viewModel.allOptionsForBackend(it) },
             providersLoaded = providersLoaded,
-            existingRemotes = state.remotes,
-            onDismiss = { viewModel.dismissEditRemote(); manualError = null },
-            onEditConfirm = { values ->
-                viewModel.submitEdit(editMode.remoteName, values) { success, error ->
-                    if (success) manualError = null else manualError = error
-                }
-            },
-            onManualConfirm = { _, _, _ -> },
-            onOAuth = { _, _ -> },
-            onSaveClientId = { _, _ -> },
-            onClearClientId = { },
         )
     }
 
@@ -405,54 +360,17 @@ fun RemotesScreen(
     }
 
     // Edit takes precedence: never stack the add + edit sheets if both are somehow set.
-    if (showAdd && state.editMode == null) {
-        AddRemoteDialog(
-            oauthProviders = viewModel.oauthProviders,
-            error = manualError,
-            customClientIds = state.customClientIds,
-            onEnsureProviders = viewModel::ensureProvidersLoaded,
-            allOptionsForBackend = viewModel::allOptionsForBackend,
+    if (state.addSheetOpen && state.editMode == null) {
+        BoundAddRemoteDialog(
+            viewModel = viewModel,
+            state = state,
             providersLoaded = providersLoaded,
-            pickerEntries = viewModel.pickerEntries(),
-            setupKindFor = viewModel::setupKindFor,
-            existingRemotes = state.remotes,
-            oauthInProgress = state.oauthInProgress,
-            daemonOAuthTokenPrompt = state.daemonOAuthTokenPrompt,
-            daemonOAuthFieldPrompt = state.daemonOAuthFieldPrompt,
-            onDismiss = { showAdd = false; manualError = null },
-            onManualConfirm = { name, type, params ->
-                manualError = null
-                viewModel.addRemote(name, type, params) { success, error ->
-                    if (success) showAdd = false else manualError = error
-                }
-            },
-            onCryptConfirm = { name, baseRemote, basePath, password, salt ->
-                manualError = null
-                viewModel.createCrypt(name, baseRemote, basePath, password, salt) { success, error ->
-                    if (success) showAdd = false else manualError = error
-                }
-            },
-            onWrapperConfirm = { name, type, params ->
-                manualError = null
-                viewModel.addRemote(name, type, params) { success, error ->
-                    if (success) showAdd = false else manualError = error
-                }
-            },
-            onOAuth = { provider, name -> viewModel.startOAuth(provider, name) },
-            onDaemonOAuth = { type, name, clientId, clientSecret ->
-                viewModel.startDaemonOAuth(type, name, clientId, clientSecret)
-            },
-            onDaemonOAuthDesktop = { type, name, clientId, clientSecret ->
-                viewModel.startDaemonOAuth(type, name, clientId, clientSecret, forcePasteToken = true)
-            },
-            onSubmitDaemonOAuthToken = viewModel::submitDaemonOAuthToken,
-            onSubmitDaemonOAuthFieldAnswer = viewModel::submitDaemonOAuthFieldAnswer,
-            onCancelDaemonOAuth = viewModel::cancelDaemonOAuth,
-            onSaveClientId = viewModel::saveClientId,
-            onClearClientId = viewModel::clearClientId,
-            onSaveClientSecret = viewModel::saveClientSecret,
-            onClearClientSecret = viewModel::clearClientSecret,
+            onDismiss = viewModel::dismissAddSheet,
         )
+    }
+
+    if (sheetOverlayOpen) {
+        OverlaySnackbarHost(snackbar = snackbar)
     }
 }
 

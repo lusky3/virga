@@ -148,10 +148,50 @@ class RemotesViewModel @Inject constructor(
     /** Picker entries for the Add-remote picker, or null when schema is not loaded. */
     fun pickerEntries(): List<PickerEntry>? = catalog?.pickerEntries()
 
+    /** Latest user-saved BYO client IDs, kept eagerly so [setupKindFor] always sees them. */
+    private val customClientIdsFlow: StateFlow<Map<String, String>> =
+        oauthKeyStore.clientIds.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     /** Classification of a backend type for routing the Add-remote flow. */
-    fun setupKindFor(type: String): SetupKind = catalog?.setupKind(type) ?: SetupKind.Credential
+    fun setupKindFor(type: String): SetupKind =
+        resolveSetupKind(type, catalog, oauthConfig, customClientIdsFlow.value)
 
     private val transient = MutableStateFlow(RemotesTransientState())
+
+    /** Opens the Add Remote sheet with a fresh in-memory draft. */
+    fun openAddSheet() {
+        transient.update { it.copy(addSheetOpen = true, addDraft = AddRemoteDraft()) }
+    }
+
+    /** Closes the Add Remote sheet and discards its in-memory draft (including secrets). */
+    fun dismissAddSheet() {
+        transient.update { it.copy(addSheetOpen = false, addDraft = AddRemoteDraft()) }
+    }
+
+    /** Updates the in-memory Add Remote draft held in this ViewModel. */
+    fun updateAddDraft(transform: (AddRemoteDraft) -> AddRemoteDraft) {
+        transient.update { it.copy(addDraft = transform(it.addDraft)) }
+    }
+
+    /** Updates the in-memory Edit Remote draft held in this ViewModel. */
+    fun updateEditDraft(transform: (EditRemoteDraft) -> EditRemoteDraft) {
+        transient.update { it.copy(editDraft = transform(it.editDraft)) }
+    }
+
+    /** Consumes the one-shot [RemotesUiState.addedRemoteName] signal after handling it. */
+    fun consumeAddedRemote() {
+        transient.update { it.copy(addedRemoteName = null) }
+    }
+
+    private fun markAccountAdded(remoteName: String) {
+        transient.update {
+            it.copy(
+                addedRemoteName = remoteName,
+                addSheetOpen = false,
+                addDraft = AddRemoteDraft(),
+            )
+        }
+    }
 
     /** Quota fetch results, in-flight set, and the refresh epoch, kept in one flow
      *  so [combineState] stays within the vararg [combine] overload. */
@@ -242,7 +282,7 @@ class RemotesViewModel @Inject constructor(
                 }
                 // Blank password AND Sensitive fields (S3 secret_access_key, tokens, …)
                 // so secrets are never pre-filled into the edit dialog.
-                val passwordKeys = options.filter { it.isPassword || it.sensitive }.map { it.name }.toSet()
+                val passwordKeys = sensitiveOptionKeys(options)
                 EditModeState(
                     remoteName = name,
                     remoteType = type,
@@ -252,12 +292,29 @@ class RemotesViewModel @Inject constructor(
             }
             val editMode = typeResult.getOrNull()
             val error = typeResult.exceptionOrNull()?.toUserMessage()
-            transient.update { it.copy(editLoading = false, editMode = editMode, message = error) }
+            val initialEditDraft = if (editMode != null) {
+                EditRemoteDraft(
+                    values = editMode.loadedParams.filterKeys { k ->
+                        k != "type" && k !in editMode.passwordKeys
+                    },
+                    seededForRemote = editMode.remoteName,
+                )
+            } else {
+                EditRemoteDraft()
+            }
+            transient.update {
+                it.copy(
+                    editLoading = false,
+                    editMode = editMode,
+                    editDraft = initialEditDraft,
+                    message = error,
+                )
+            }
         }
     }
 
     fun dismissEditRemote() {
-        transient.update { it.copy(editMode = null) }
+        transient.update { it.copy(editMode = null, editDraft = EditRemoteDraft()) }
     }
 
     /**
@@ -291,7 +348,11 @@ class RemotesViewModel @Inject constructor(
             // fail with a confusing "stop running syncs" error if a sync is active).
             if (changed.isEmpty()) {
                 transient.update {
-                    it.copy(editMode = null, message = context.getString(R.string.remotes_msg_no_changes))
+                    it.copy(
+                        editMode = null,
+                        editDraft = EditRemoteDraft(),
+                        message = context.getString(R.string.remotes_msg_no_changes),
+                    )
                 }
                 onResult(true, null)
             } else {
@@ -301,6 +362,7 @@ class RemotesViewModel @Inject constructor(
                     transient.update {
                         it.copy(
                             editMode = null,
+                            editDraft = EditRemoteDraft(),
                             message = context.getString(R.string.remotes_msg_remote_updated, name),
                         )
                     }
@@ -336,6 +398,7 @@ class RemotesViewModel @Inject constructor(
             val result = repository.addRemote(name.trim(), trimmedType, params, sensitiveKeys)
             if (result.isSuccess) {
                 pendingRemoteResult.created(name.trim())
+                markAccountAdded(name.trim())
                 val connResult = repository.testConnectivity(name.trim())
                 val warning = when {
                     connResult.isFailure ->
@@ -472,9 +535,12 @@ class RemotesViewModel @Inject constructor(
             )
             if (result.isSuccess) {
                 pendingRemoteResult.created(name.trim())
-                transient.value = transient.value.copy(
-                    message = context.getString(R.string.remotes_msg_crypt_created, name.trim()),
-                )
+                markAccountAdded(name.trim())
+                transient.update {
+                    it.copy(
+                        message = context.getString(R.string.remotes_msg_crypt_created, name.trim()),
+                    )
+                }
             }
             onResult(result.isSuccess, result.exceptionOrNull()?.toUserMessage())
         }
@@ -701,7 +767,7 @@ class RemotesViewModel @Inject constructor(
         combine(
             repository.remotes,
             transient,
-            oauthKeyStore.clientIds,
+            customClientIdsFlow,
             _quotaState,
             _connectivityState,
         ) { remotes, t, customIds, quota, connectivity ->
@@ -726,6 +792,10 @@ class RemotesViewModel @Inject constructor(
                 renameInFlight = t.renameInFlight,
                 reauthInProgress = t.reauthInProgress,
                 singleExportRemote = t.singleExportRemote,
+                addSheetOpen = t.addSheetOpen,
+                addDraft = t.addDraft,
+                editDraft = t.editDraft,
+                addedRemoteName = t.addedRemoteName,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RemotesUiState())
 
@@ -773,6 +843,7 @@ class RemotesViewModel @Inject constructor(
         },
         onLaunchUrl = { _launchUrl.value = it },
         onReauthComplete = { name, _ -> clearReauthInProgress(name) },
+        onAccountAdded = ::markAccountAdded,
     )
 
     /** Bundled (Custom Tabs + PKCE) OAuth flow — see [SystemOAuthFlow]. */
@@ -792,6 +863,7 @@ class RemotesViewModel @Inject constructor(
         onDaemonOAuth = { type, name, clientId, clientSecret, isReauth ->
             daemonOAuth.start(type, name, clientId, clientSecret, isReauth)
         },
+        onAccountAdded = ::markAccountAdded,
     )
 
     /** Test seam — see [DaemonOAuthFlow.orchestratorFactory]. */
@@ -836,10 +908,13 @@ class RemotesViewModel @Inject constructor(
     }
 
     /**
-     * Aborts an in-flight Custom-Tabs OAuth flow the user backed out of, clearing the
-     * stuck "Completing sign-in…" spinner. See [SystemOAuthFlow.cancel].
+     * Aborts an in-flight OAuth flow (either daemon or Custom-Tabs) that the user
+     * backed out of, clearing the stuck "Completing sign-in…" dialog.
      */
-    fun cancelOAuth() = systemOAuth.cancel()
+    fun cancelOAuth() {
+        daemonOAuth.cancel()
+        systemOAuth.cancel()
+    }
 
     /** Called by the screen once it has handed [launchUrl] to Custom Tabs. */
     fun onLaunchUrlConsumed() {

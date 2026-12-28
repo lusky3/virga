@@ -3,6 +3,10 @@ package app.lusk.virga.feature.remotes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -79,49 +83,43 @@ class ByoKeysSectionRenderTest {
             MaterialTheme {
                 Surface {
                     Column {
+                        var draft by remember {
+                            mutableStateOf(AddRemoteDraft(name = "my-gdrive", type = "drive"))
+                        }
                         CredentialFormSection(
-                            name = "my-gdrive",
-                            nameUsable = true,
-                            type = "drive",
-                            onTypeChange = {},
-                            isOAuthByok = false,
-                            isCrypt = false,
-                            usePicker = false,
-                            schemaOptions = null,
-                            typedValues = mutableMapOf(),
-                            showAdvanced = false,
-                            onToggleAdvanced = {},
-                            params = "",
-                            onParamsChange = {},
-                            oauthProviders = providerList,
-                            customClientIds = customClientIds,
-                            existingRemotes = emptyList(),
-                            error = null,
-                            oauthInProgress = false,
-                            daemonOAuthTokenPrompt = null,
-                            daemonOAuthFieldPrompt = null,
-                            cryptBaseRemote = "",
-                            onCryptBaseRemoteSelected = {},
-                            cryptBasePath = "",
-                            onCryptBasePathChange = {},
-                            cryptPassword = "",
-                            onCryptPasswordChange = {},
-                            cryptSalt = "",
-                            onCryptSaltChange = {},
-                            onEnsureProviders = {},
-                            onBack = {},
-                            onDismiss = {},
-                            onOAuth = { _, _ -> },
-                            onManualConfirm = { _, _, _ -> },
-                            onCryptConfirm = { _, _, _, _, _ -> },
-                            onDaemonOAuth = { _, _, _, _ -> },
-                            onSubmitDaemonOAuthToken = {},
-                            onSubmitDaemonOAuthFieldAnswer = {},
-                            onCancelDaemonOAuth = {},
-                            onSaveClientId = { id, v -> savedIds += id to v },
-                            onClearClientId = { id -> clearedIds += id },
-                            onSaveClientSecret = { id, v -> savedSecrets += id to v },
-                            onClearClientSecret = { id -> clearedSecrets += id },
+                            state = CredentialFormState(
+                                draft = draft,
+                                nameUsable = true,
+                                isOAuthByok = false,
+                                isCrypt = false,
+                                usePicker = false,
+                                schemaOptions = null,
+                                typedValues = mutableMapOf(),
+                                oauthProviders = providerList,
+                                customClientIds = customClientIds,
+                                existingRemotes = emptyList(),
+                                error = null,
+                                oauthInProgress = false,
+                                daemonOAuthTokenPrompt = null,
+                                daemonOAuthFieldPrompt = null,
+                            ),
+                            callbacks = CredentialFormCallbacks(
+                                onUpdateDraft = { transform -> draft = transform(draft) },
+                                onEnsureProviders = {},
+                                onBack = {},
+                                onDismiss = {},
+                                onOAuth = { _, _ -> },
+                                onManualConfirm = { _, _, _ -> },
+                                onCryptConfirm = { _, _, _, _, _ -> },
+                                onDaemonOAuth = { _, _, _, _ -> },
+                                onSubmitDaemonOAuthToken = {},
+                                onSubmitDaemonOAuthFieldAnswer = {},
+                                onCancelDaemonOAuth = {},
+                                onSaveClientId = { id, v -> savedIds += id to v },
+                                onClearClientId = { id -> clearedIds += id },
+                                onSaveClientSecret = { id, v -> savedSecrets += id to v },
+                                onClearClientSecret = { id -> clearedSecrets += id },
+                            ),
                         )
                     }
                 }

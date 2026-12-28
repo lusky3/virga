@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,45 +24,50 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
 import app.lusk.virga.core.designsystem.component.RemoteProviderMark
 import app.lusk.virga.core.designsystem.theme.VirgaSpacing
 import app.lusk.virga.core.rclone.PickerEntry
 import app.lusk.virga.core.rclone.SetupKind
 
+/** State inputs for [ProviderPicker]. */
+internal data class ProviderPickerState(
+    val entries: List<PickerEntry>,
+    val setupKindFor: (String) -> SetupKind,
+    /**
+     * UI-M2: gates selection on a usable remote name. When false, every entry is
+     * disabled and a hint points at the name field. Applied uniformly so the picker
+     * doesn't grey out only some providers.
+     */
+    val selectionEnabled: Boolean = true,
+    val query: String = "",
+)
+
 /**
  * Searchable provider picker. Entries are displayed in catalog order (pinned first).
  * Wrappers are separated into their own section at the bottom.
+ *
+ * When [onQueryChange] is supplied, the search query is controlled externally (e.g.
+ * from [RemotesViewModel] so it survives rotation); otherwise local remember state is used.
  */
 @Composable
 internal fun ProviderPicker(
-    entries: List<PickerEntry>,
-    setupKindFor: (String) -> SetupKind,
+    state: ProviderPickerState,
     onSelect: (PickerEntry) -> Unit,
+    onQueryChange: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
-    /**
-     * UI-M2: gates selection on a usable remote name. When false, every entry is
-     * disabled and a hint points at the name field — a remote can't be created
-     * without a name regardless of the path, and a bundled-OAuth pick would
-     * otherwise launch the browser flow with a blank name and dead-end. Applied
-     * uniformly so the picker doesn't grey out only some providers (which read as
-     * a glitch); see [name field hint] below.
-     */
-    selectionEnabled: Boolean = true,
 ) {
-    var query by remember { mutableStateOf("") }
-    val filtered = remember(entries, query) {
-        if (query.isBlank()) entries
-        else {
-            val q = query.trim().lowercase()
-            entries.filter { it.type.lowercase().contains(q) || it.description.lowercase().contains(q) }
-        }
-    }
-    val (wrappers, providers) = filtered.partition { setupKindFor(it.type) == SetupKind.Wrapper }
+    var localQuery by remember { mutableStateOf(state.query) }
+    val query = if (onQueryChange != null) state.query else localQuery
+    val updateQuery: (String) -> Unit = onQueryChange ?: { localQuery = it }
+
+    val filtered = remember(state.entries, query) { filterPickerEntries(state.entries, query) }
+    val (wrappers, providers) = filtered.partition { state.setupKindFor(it.type) == SetupKind.Wrapper }
 
     Column(modifier = modifier) {
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = updateQuery,
             label = { Text(stringResource(R.string.remotes_picker_search)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(
@@ -73,10 +77,7 @@ internal fun ProviderPicker(
             ),
             modifier = Modifier.fillMaxWidth(),
         )
-
-        // A name is required for every remote, so gate the whole list on it uniformly
-        // rather than disabling only the bundled-OAuth rows (which looked like a glitch).
-        if (!selectionEnabled) {
+        if (!state.selectionEnabled) {
             Text(
                 stringResource(R.string.remotes_picker_name_required),
                 style = MaterialTheme.typography.bodySmall,
@@ -84,36 +85,12 @@ internal fun ProviderPicker(
                 modifier = Modifier.padding(top = VirgaSpacing.xs, bottom = VirgaSpacing.xs),
             )
         }
-
-        LazyColumn(
-            modifier = Modifier.heightIn(max = 400.dp),
-            verticalArrangement = Arrangement.spacedBy(VirgaSpacing.xs),
-        ) {
-            items(providers, key = { it.type }) { entry ->
-                ProviderRow(
-                    entry = entry,
-                    enabled = selectionEnabled,
-                    onClick = { onSelect(entry) },
-                )
-            }
-            if (wrappers.isNotEmpty()) {
-                item(key = "__wrapper_divider") {
-                    Column {
-                        HorizontalDivider(Modifier.padding(vertical = VirgaSpacing.sm))
-                        Text(
-                            stringResource(R.string.remotes_picker_wrappers_header),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = VirgaSpacing.xs),
-                        )
-                    }
-                }
-                items(wrappers, key = { it.type }) { entry ->
-                    ProviderRow(entry = entry, enabled = selectionEnabled, onClick = { onSelect(entry) })
-                }
-            }
-        }
-
+        ProviderPickerList(
+            providers = providers,
+            wrappers = wrappers,
+            selectionEnabled = state.selectionEnabled,
+            onSelect = onSelect,
+        )
         if (filtered.isEmpty() && query.isNotBlank()) {
             Text(
                 stringResource(R.string.remotes_picker_no_results),
@@ -121,6 +98,45 @@ internal fun ProviderPicker(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(VirgaSpacing.md),
             )
+        }
+    }
+}
+
+private fun filterPickerEntries(entries: List<PickerEntry>, query: String): List<PickerEntry> {
+    if (query.isBlank()) return entries
+    val q = query.trim().lowercase()
+    return entries.filter { it.type.lowercase().contains(q) || it.description.lowercase().contains(q) }
+}
+
+@Composable
+private fun ProviderPickerList(
+    providers: List<PickerEntry>,
+    wrappers: List<PickerEntry>,
+    selectionEnabled: Boolean,
+    onSelect: (PickerEntry) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.heightIn(max = 400.dp),
+        verticalArrangement = Arrangement.spacedBy(VirgaSpacing.xs),
+    ) {
+        items(providers, key = { it.type }) { entry ->
+            ProviderRow(entry = entry, enabled = selectionEnabled, onClick = { onSelect(entry) })
+        }
+        if (wrappers.isNotEmpty()) {
+            item(key = "__wrapper_divider") {
+                Column {
+                    HorizontalDivider(Modifier.padding(vertical = VirgaSpacing.sm))
+                    Text(
+                        stringResource(R.string.remotes_picker_wrappers_header),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = VirgaSpacing.xs),
+                    )
+                }
+            }
+            items(wrappers, key = { it.type }) { entry ->
+                ProviderRow(entry = entry, enabled = selectionEnabled, onClick = { onSelect(entry) })
+            }
         }
     }
 }

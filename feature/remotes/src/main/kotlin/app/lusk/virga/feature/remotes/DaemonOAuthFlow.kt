@@ -37,6 +37,8 @@ internal class DaemonOAuthFlow(
      * so [RemotesViewModel.clearReauthInProgress] is invoked on both paths.
      */
     private val onReauthComplete: (remoteName: String, success: Boolean) -> Unit = { _, _ -> },
+    /** Called when a non-reauth daemon OAuth flow adds a new remote. */
+    private val onAccountAdded: (remoteName: String) -> Unit = {},
 ) {
 
     /** String resolution stays with the VM, which owns the Android Context. */
@@ -157,6 +159,7 @@ internal class DaemonOAuthFlow(
                             onReauthComplete(terminal.remoteName, true)
                         } else {
                             pendingRemoteResult.created(terminal.remoteName)
+                            onAccountAdded(terminal.remoteName)
                         }
                         transient.update {
                             it.copy(
