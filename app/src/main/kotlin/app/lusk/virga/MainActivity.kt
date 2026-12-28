@@ -17,7 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lusk.virga.core.common.notification.NotificationDeepLinks
 import app.lusk.virga.core.datastore.ThemeMode
 import app.lusk.virga.lock.AppLockViewModel
-import app.lusk.virga.lock.BiometricGate
+import app.lusk.virga.lock.promptUnlock
 import app.lusk.virga.lock.LockScreen
 import app.lusk.virga.navigation.VirgaNavHost
 import app.lusk.virga.onboarding.OnboardingScreen
@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
                     complete == null -> Unit // splash still showing
                     complete == true || dismissed -> {
                         if (locked) {
-                            LockScreen(onUnlock = { launchBiometric(lockVm) })
+                            LockScreen(onUnlock = { promptUnlock(this@MainActivity, lockVm) })
                         } else {
                             VirgaNavHost(
                                 startAtWizard = startWizard,
@@ -141,27 +141,6 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
-        }
-    }
-
-    /**
-     * Triggers the biometric/device-credential prompt via [BiometricGate].
-     *
-     * Fail-open: if the device can no longer authenticate (no enrolled biometric or
-     * PIN/pattern/password), [AppLockViewModel.markUnlocked] is called immediately
-     * rather than leaving the user permanently locked out. This is intentional —
-     * app-lock is a UI convenience only; data is already encrypted at rest by rclone.
-     */
-    private fun launchBiometric(vm: AppLockViewModel) {
-        if (BiometricGate.canAuthenticate(this)) {
-            BiometricGate.authenticate(
-                activity = this,
-                onSuccess = { vm.markUnlocked() },
-                onError = { /* stay locked; user can tap Unlock again */ },
-            )
-        } else {
-            // No credential available — fail open so the user isn't bricked out.
-            vm.markUnlocked()
         }
     }
 }
