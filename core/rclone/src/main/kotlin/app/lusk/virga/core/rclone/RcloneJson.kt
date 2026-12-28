@@ -175,8 +175,8 @@ private fun JsonObjectBuilder.putModeSpecificConfig(config: RcloneRunConfig) {
  * matching typed toggle above - the raw box is the power-user escape hatch.
  */
 private fun JsonObjectBuilder.putExtraConfig(config: RcloneRunConfig) {
-    config.extraConfig.forEach { (key, value) ->
-        if (config is BisyncOptions && key == "MaxDelete") return@forEach
+    val entries = if (config is BisyncOptions) config.extraConfig - "MaxDelete" else config.extraConfig
+    entries.forEach { (key, value) ->
         when (value) {
             is Boolean -> put(key, JsonPrimitive(value))
             is Number -> put(key, JsonPrimitive(value))
