@@ -87,4 +87,22 @@ class RedactionTest {
         assertThat(Redaction.secretsAndPaths("""copy "/data/user/0/My App/f" failed"""))
             .isEqualTo("""copy "<path>" failed""")
     }
+
+    @Test fun `secretsAndPaths keeps apostrophes and inner colons inside the path`() {
+        assertThat(Redaction.secretsAndPaths("failed at /sdcard/O'Brien/private.txt"))
+            .isEqualTo("failed at <path>")
+        assertThat(Redaction.secretsAndPaths("failed at /data/user/0/app.lusk.virga/files/a:b"))
+            .isEqualTo("failed at <path>")
+    }
+
+    @Test fun `secrets removes a quoted value that contains escaped quotes`() {
+        val out = Redaction.secrets("""token="{\"access_token\":\"EXAMPLE_NESTED\"}" next""")
+        assertThat(out).doesNotContain("EXAMPLE_NESTED")
+        assertThat(out).endsWith("next")
+    }
+
+    @Test fun `secrets removes a basic credential inside a quoted authorization header`() {
+        val out = Redaction.secrets("""{"Authorization":"Basic EXAMPLE_CREDENTIAL"}""")
+        assertThat(out).doesNotContain("EXAMPLE_CREDENTIAL")
+    }
 }

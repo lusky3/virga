@@ -12,9 +12,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   during setup always means no, and the choice you make survives rotating the screen. A "yes"
   saved by an earlier version is ignored, so you start at off and can turn it on in Settings.
 - The privacy policy link in About works again, and the policy now matches what each version does.
-- Error messages and crash reports now hide more kinds of credentials (rclone `pass`, keys, SAS
-  URLs, connection strings, Authorization headers) and local paths that contain spaces. The app
-  no longer claims that account and folder names are removed from crash reports.
+- Run logs and crash reports now hide more kinds of credentials (rclone `pass`, keys, SAS
+  URLs, connection strings, Authorization headers), and crash reports also hide local paths,
+  including ones that contain spaces. The app no longer claims that account and folder names are removed from crash reports.
 
 ### Changed
 

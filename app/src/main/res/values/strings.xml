@@ -52,6 +52,7 @@
 
     <!-- OnboardingScreen — accessibility labels for permission action buttons (a11y-05) -->
     <string name="onboarding_btn_open_storage_settings">Open storage settings</string>
+    <string name="onboarding_btn_allow_storage">Allow storage access</string>
     <string name="onboarding_btn_open_battery_settings">Open battery settings</string>
     <string name="onboarding_btn_open_notif_settings">Allow notifications</string>
 

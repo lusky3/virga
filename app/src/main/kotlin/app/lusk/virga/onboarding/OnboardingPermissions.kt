@@ -85,7 +85,13 @@ internal fun permissionActionLabel(
     indices: PageIndices,
 ): String? = when {
     !willLaunchIntent || page < 0 -> null
-    page == indices.storage -> stringResource(R.string.onboarding_btn_open_storage_settings)
+    page == indices.storage -> stringResource(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            R.string.onboarding_btn_open_storage_settings
+        } else {
+            R.string.onboarding_btn_allow_storage
+        },
+    )
     page == indices.battery -> stringResource(R.string.onboarding_btn_open_battery_settings)
     page == indices.notif -> stringResource(R.string.onboarding_btn_open_notif_settings)
     else -> null

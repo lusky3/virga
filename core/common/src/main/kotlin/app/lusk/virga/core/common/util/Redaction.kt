@@ -25,18 +25,20 @@ object Redaction {
     // sits between the keyword and the `:` and would otherwise defeat a bare `key:`.
     // A quoted value may contain spaces; an unquoted one runs to the next whitespace.
     private val SECRET = Regex(
-        "(?i)[\"']?\\b($KEYS)\\b[\"']?\\s*[=:]\\s*(?:\"[^\"]*\"|'[^']*'|\\S+)",
+        "(?i)[\"']?\\b($KEYS)\\b[\"']?\\s*[=:]\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|\\S+)",
     )
     private val AUTH_HEADER = Regex(
-        "(?i)\\b(authorization)\\b[\"']?\\s*[=:]\\s*(?:(?:bearer|basic|token)\\s+)?\\S+",
+        "(?i)\\b(authorization)\\b[\"']?\\s*[=:]\\s*[\"']?(?:(?:bearer|basic|token)\\s+)?\\S+",
     )
     private val BEARER = Regex("(?i)\\bbearer\\s+[A-Za-z0-9._~+/=-]{8,}")
 
     // content:// URIs never contain raw spaces (they are percent-encoded). Filesystem
-    // paths can, so they run to the end of the line or the next character that cannot
-    // be part of a name (a quote, `:` as in "path: error", `|`, `<`, `>`, `*`, `?`).
+    // paths can, so they run to the end of the line or the next double quote, `|`, `<`,
+    // `>`, `*`, `?`, or a `:` followed by whitespace ("path: error"). An apostrophe or an
+    // inner `:` is part of a name, so a path may swallow a little trailing text; that
+    // errs on the side of hiding more.
     private val URI = Regex("""content://\S*""")
-    private val PATH = Regex("""(/storage/|/data/|/sdcard/)(?:[^\n\t"'<>|:*?]*[^\s"'<>|:*?])?""")
+    private val PATH = Regex("""(/storage/|/data/|/sdcard/)(?:(?:[^\n\t"<>|*?:]|:(?=\S))*[^\s"<>|*?:])?""")
 
     fun secrets(text: String): String {
         val noHeaders = AUTH_HEADER.replace(text) { "${it.groupValues[1]}=<redacted>" }
