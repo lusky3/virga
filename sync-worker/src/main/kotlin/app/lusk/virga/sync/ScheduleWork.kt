@@ -24,24 +24,63 @@ internal fun occurrenceTag(occurrenceKey: String): String = "due:$occurrenceKey"
 internal fun occurrenceName(taskId: Long, occurrenceKey: String): String =
     SyncWorker.UNIQUE_PREFIX + taskId + "_at_" + occurrenceKey
 
-/** Every WorkInfo of [taskId] that is RUNNING right now, whatever its unique name. */
-internal fun WorkManager.runningWorkFor(taskId: Long): List<WorkInfo> =
-    runCatching { getWorkInfosByTag(taskTag(taskId)).get() }
+/**
+ * Every WorkInfo of [taskId] that is RUNNING right now, whatever its unique name. Runs
+ * started by the old version carry no task tag, so the bare unique name is read too.
+ */
+internal fun WorkManager.runningWorkFor(taskId: Long): List<WorkInfo> {
+    val tagged = runCatching { getWorkInfosByTag(taskTag(taskId)).get() }.getOrDefault(emptyList())
+    val legacy = runCatching { getWorkInfosForUniqueWork(SyncWorker.UNIQUE_PREFIX + taskId).get() }
         .getOrDefault(emptyList())
-        .filter { it.state == WorkInfo.State.RUNNING }
+    return (tagged + legacy).distinctBy { it.id }.filter { it.state == WorkInfo.State.RUNNING }
+}
+
+/** Due time (epoch ms) encoded in an occurrence key; a key without one is never "already due". */
+internal fun occurrenceDueMs(occurrenceKey: String): Long =
+    occurrenceKey.substringBefore('-').toLongOrNull() ?: Long.MAX_VALUE
+
+/** Settings signature encoded in an occurrence key (everything after the due time). */
+internal fun occurrenceSignature(occurrenceKey: String): String = occurrenceKey.substringAfter('-', "")
 
 /**
  * Cancels the not-yet-started calendar occurrences of [taskId], except the one
- * carrying [keepKey]. A run waiting to retry (ENQUEUED with attempts already made)
- * is left alone so re-arming never drops it; a RUNNING one is never touched.
+ * carrying [keepKey]. A RUNNING one is never touched. A run waiting to retry (ENQUEUED
+ * with attempts already made) is left alone when [keepRetrying] is true, so re-arming
+ * never drops it.
+ *
+ * An occurrence that is already due at [nowMs] and carries [keepDueSignature] is kept
+ * too: it is only waiting for Wi-Fi, charging or storage, and re-arming must not turn
+ * it into a skipped backup. An edit changes the signature, so it still replaces it.
  */
-internal fun WorkManager.cancelStaleOccurrences(taskId: Long, keepKey: String?) {
+internal fun WorkManager.cancelStaleOccurrences(
+    taskId: Long,
+    keepKey: String?,
+    keepDueSignature: String = "",
+    nowMs: Long = 0L,
+    keepRetrying: Boolean = true,
+) {
     val keep = keepKey?.let(::occurrenceTag)
-    getWorkInfosByTag(calendarTag(taskId)).get()
+    val candidates = getWorkInfosByTag(calendarTag(taskId)).get()
         .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
-        .filter { it.runAttemptCount == 0 && (keep == null || keep !in it.tags) }
-        .forEach { cancelWorkById(it.id) }
+        .filter { !keepRetrying || it.runAttemptCount == 0 }
+        .filter { keep == null || keep !in it.tags }
+    // Of several overdue occurrences (a phone offline for days) only the latest is kept:
+    // one catch-up backup covers them all, and the rest would just run back to back.
+    val waiting = candidates.filter { it.isDueWaitingWith(keepDueSignature, nowMs) }
+    val latest = waiting.maxByOrNull { it.dueMs() }
+    candidates.filter { it != latest }.forEach { cancelWorkById(it.id) }
 }
+
+private fun WorkInfo.dueMs(): Long =
+    occurrenceDueMs(tags.firstOrNull { it.startsWith(OCCURRENCE_PREFIX) }.orEmpty().removePrefix(OCCURRENCE_PREFIX))
+
+/** True if this is an occurrence already due at [nowMs] whose settings signature is [signature]. */
+private fun WorkInfo.isDueWaitingWith(signature: String, nowMs: Long): Boolean {
+    val key = tags.firstOrNull { it.startsWith(OCCURRENCE_PREFIX) }.orEmpty().removePrefix(OCCURRENCE_PREFIX)
+    return occurrenceDueMs(key) <= nowMs && occurrenceSignature(key) == signature
+}
+
+private const val OCCURRENCE_PREFIX = "due:"
 
 /**
  * Removes calendar work queued by the old scheme under the bare `sync_task_<id>`

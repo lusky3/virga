@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A scheduled day-and-time backup that is due but waiting for Wi-Fi, charging or storage is no longer cancelled when you open the app, the phone restarts or you cancel another run; it still runs once the conditions are met. Cancelling a run of an interval schedule no longer restarts it the next time the app opens or the phone restarts. Changing a running task to a day-and-time schedule or to manual-only no longer leaves the old schedule firing or stops the running sync, and a day-and-time run that starts a moment early still queues the next one.
 - Adding Google Drive, OneDrive, and Dropbox accounts now works without built-in
   OAuth client IDs (including on F-Droid builds) by routing to rclone sign-in
   with optional custom client credentials, and custom OAuth keys can be entered
