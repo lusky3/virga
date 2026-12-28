@@ -1,7 +1,6 @@
 package app.lusk.virga.feature.sync
 
 import android.net.Uri
-import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -91,8 +90,7 @@ fun FirstSyncWizardScreen(
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
-            val path = if (Environment.isExternalStorageManager()) resolveTreeUriToPath(uri) else null
-            viewModel.applySourcePath(path ?: uri.toString())
+            viewModel.applySourcePath(resolvePickedTreeUri(uri) ?: uri.toString())
         }
     }
 
@@ -157,9 +155,7 @@ fun FirstSyncWizardScreen(
                     WizardStep.SOURCE -> SourceStep(
                         sourcePath = state.sourcePath,
                         onPickFolder = {
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-                                Environment.isExternalStorageManager()
-                            ) {
+                            if (hasAllFilesAccess()) {
                                 showLocalPicker = true
                             } else {
                                 folderLauncher.launch(null)

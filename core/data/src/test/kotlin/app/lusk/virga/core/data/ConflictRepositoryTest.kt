@@ -10,12 +10,14 @@ import app.lusk.virga.core.database.entity.ConflictEntity
 import app.lusk.virga.core.rclone.RcloneEngine
 import app.lusk.virga.core.data.ConflictType
 import com.google.common.truth.Truth.assertThat
+import io.mockk.Called
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -273,5 +275,51 @@ class ConflictRepositoryTest {
         assertThat(result.isSuccess).isTrue()
         coVerify { engine.moveFile("gd:Docs/report.txt.conflict1", "gd:Docs/report.txt") }
         coVerify { conflictDao.markResolved(3) }
+    }
+
+    // --- ONE_WAY advisory conflicts ---
+
+    private fun oneWayConflict(id: Long = 9) = Conflict(
+        id = id,
+        taskId = 7,
+        remoteName = "gd",
+        basePath = ConflictType.ONE_WAY_ADVISORY_BASE,
+        variant1Path = "",
+        variant2Path = "",
+        variant1Size = 4,
+        variant2Size = 0,
+        conflictType = ConflictType.ONE_WAY,
+    )
+
+    @Test fun `resolve ONE_WAY conflict with KEEP_VARIANT_1 makes no rclone call and marks resolved`() = runTest {
+        val result = repo.resolve(oneWayConflict(id = 9), ConflictChoice.KEEP_VARIANT_1)
+
+        assertThat(result.isSuccess).isTrue()
+        verify { engine wasNot Called }
+        coVerify(exactly = 1) { conflictDao.markResolved(9) }
+    }
+
+    @Test fun `resolve ONE_WAY conflict with KEEP_VARIANT_2 makes no rclone call and marks resolved`() = runTest {
+        val result = repo.resolve(oneWayConflict(id = 10), ConflictChoice.KEEP_VARIANT_2)
+
+        assertThat(result.isSuccess).isTrue()
+        verify { engine wasNot Called }
+        coVerify(exactly = 1) { conflictDao.markResolved(10) }
+    }
+
+    @Test fun `resolve ONE_WAY conflict with KEEP_BOTH makes no rclone call and marks resolved`() = runTest {
+        val result = repo.resolve(oneWayConflict(id = 11), ConflictChoice.KEEP_BOTH)
+
+        assertThat(result.isSuccess).isTrue()
+        verify { engine wasNot Called }
+        coVerify(exactly = 1) { conflictDao.markResolved(11) }
+    }
+
+    @Test fun `dismiss marks ONE_WAY conflict resolved without any rclone call`() = runTest {
+        val result = repo.dismiss(oneWayConflict(id = 12))
+
+        assertThat(result.isSuccess).isTrue()
+        verify { engine wasNot Called }
+        coVerify(exactly = 1) { conflictDao.markResolved(12) }
     }
 }

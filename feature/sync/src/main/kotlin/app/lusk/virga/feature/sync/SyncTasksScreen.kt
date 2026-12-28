@@ -72,7 +72,7 @@ fun SyncTasksScreen(
     // Collapse FAB once the user scrolls down.
     val fabExpanded by remember { derivedStateOf { !listState.canScrollBackward } }
 
-    val isFiltered = state.searchQuery.isNotBlank() || state.activeFilter != TaskFilter.ALL
+    val isFiltered = state.isFiltered
 
     // One-shot VM messages (e.g. "Sync started", "Task duplicated").
     LaunchedEffect(state.message) {
@@ -165,13 +165,6 @@ fun SyncTasksScreen(
                 )
             }
 
-            state.tasks.isEmpty() && isFiltered -> {
-                EmptyState(
-                    title = stringResource(R.string.sync_tasks_no_match_title),
-                    modifier = Modifier.padding(padding),
-                )
-            }
-
             else -> {
                 LazyColumn(
                     state = listState,
@@ -193,36 +186,45 @@ fun SyncTasksScreen(
                             )
                         }
                     }
-                    items(state.tasks, key = { it.id }) { task ->
-                        val latestRun = state.latestRuns[task.id]
-                        val isRunning = latestRun?.status == SyncStatus.RUNNING ||
-                            latestRun?.status == SyncStatus.QUEUED
-                        // Subscribe to live progress only while a run is active (WS1.1).
-                        val liveProgress by remember(task.id, isRunning) {
-                            if (isRunning) viewModel.progressFor(task.id) else flowOf(null)
-                        }.collectAsStateWithLifecycle(initialValue = null)
-                        SwipeToDeleteCard(
-                            onDelete = { viewModel.swipeDelete(task) },
-                        ) {
-                            SyncTaskCard(
-                                task = task,
-                                latestRun = latestRun,
-                                liveProgress = liveProgress,
-                                selected = task.id in state.selectedIds,
-                                inSelectionMode = inSelectionMode,
-                                onSyncNow = { viewModel.syncNow(task.id) },
-                                onCancelSync = { viewModel.cancelSync(task.id) },
-                                onToggleEnabled = { viewModel.setEnabled(task, it) },
-                                onClick = {
-                                    if (inSelectionMode) viewModel.toggleSelection(task.id)
-                                    else onOpenTask(task.id)
-                                },
-                                onLongClick = { longPressHaptic(); viewModel.toggleSelection(task.id) },
-                                onDuplicate = { viewModel.duplicate(task) },
-                                onEdit = { onEditTask(task.id) },
-                                onOpenHistory = onOpenHistory,
-                                onDelete = { taskToDelete = task },
+                    if (state.tasks.isEmpty()) {
+                        item(key = "empty_filtered") {
+                            FilteredTasksEmptyState(
+                                onClear = viewModel::clearSearchAndFilters,
+                                modifier = Modifier.fillParentMaxWidth(),
                             )
+                        }
+                    } else {
+                        items(state.tasks, key = { it.id }) { task ->
+                            val latestRun = state.latestRuns[task.id]
+                            val isRunning = latestRun?.status == SyncStatus.RUNNING ||
+                                latestRun?.status == SyncStatus.QUEUED
+                            // Subscribe to live progress only while a run is active (WS1.1).
+                            val liveProgress by remember(task.id, isRunning) {
+                                if (isRunning) viewModel.progressFor(task.id) else flowOf(null)
+                            }.collectAsStateWithLifecycle(initialValue = null)
+                            SwipeToDeleteCard(
+                                onDelete = { viewModel.swipeDelete(task) },
+                            ) {
+                                SyncTaskCard(
+                                    task = task,
+                                    latestRun = latestRun,
+                                    liveProgress = liveProgress,
+                                    selected = task.id in state.selectedIds,
+                                    inSelectionMode = inSelectionMode,
+                                    onSyncNow = { viewModel.syncNow(task.id) },
+                                    onCancelSync = { viewModel.cancelSync(task.id) },
+                                    onToggleEnabled = { viewModel.setEnabled(task, it) },
+                                    onClick = {
+                                        if (inSelectionMode) viewModel.toggleSelection(task.id)
+                                        else onOpenTask(task.id)
+                                    },
+                                    onLongClick = { longPressHaptic(); viewModel.toggleSelection(task.id) },
+                                    onDuplicate = { viewModel.duplicate(task) },
+                                    onEdit = { onEditTask(task.id) },
+                                    onOpenHistory = onOpenHistory,
+                                    onDelete = { taskToDelete = task },
+                                )
+                            }
                         }
                     }
                 }
@@ -270,4 +272,21 @@ fun SyncTasksScreen(
             },
         )
     }
+}
+
+@Composable
+private fun FilteredTasksEmptyState(
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    EmptyState(
+        title = stringResource(R.string.sync_tasks_no_match_title),
+        body = stringResource(R.string.sync_tasks_no_match_body),
+        action = {
+            Button(onClick = onClear) {
+                Text(stringResource(R.string.sync_tasks_clear_filters))
+            }
+        },
+        modifier = modifier,
+    )
 }

@@ -18,6 +18,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Rotating the device keeps the Add/Edit Cloud Account sheet open with typed
   fields preserved in ViewModel memory (never written to saved instance state).
 - Editing an existing account no longer pre-fills fields marked sensitive.
+- Picking a local folder in the task editor or first-sync wizard no longer crashes on Android 8 to 10 (API 26 to 29).
+- Searching or filtering sync tasks to zero matches now keeps the search bar and filters visible and offers a Clear filters button.
+- Clearing sync history now asks for confirmation and warns that all history will be permanently removed.
+- One-way conflict notices can now be dismissed, and resolving conflicts (including in bulk) never moves or deletes files for one-way notices.
+- Tapping Save in the task editor now highlights missing or invalid fields and expands the Advanced section when an advanced field has an error.
+- Open-source licenses on the About screen now display on top of the page instead of behind it.
+- A backup that fails before copying anything (server unreachable, sign-in
+  rejected, missing remote or source folder) is now reported as failed and retried
+  where it makes sense, instead of showing "Sync complete" with 0 files. A run
+  that finished with errors no longer clears a remote's "sign in again" flag, and
+  a sign-in error during such a run sets it.
 
 ## [0.3.1] - 2026-06-27
 

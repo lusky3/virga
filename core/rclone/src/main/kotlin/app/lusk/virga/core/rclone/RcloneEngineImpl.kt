@@ -572,7 +572,9 @@ class RcloneEngineImpl @Inject constructor(
         stallTimeoutMs: Long,
     ): Flow<SyncProgress> =
         // check never deletes, so file-level errors (a missing file) are informational.
-        runJobWithProgress(tolerateFileErrors = true, stallTimeoutMs = stallTimeoutMs) { d ->
+        // It counts unmatched files as errors without incrementing `checks`, so it must not
+        // be gated on work done (folders sharing no filenames would otherwise throw).
+        runJobWithProgress(tolerateFileErrors = true, requireWork = false, stallTimeoutMs = stallTimeoutMs) { d ->
             rc(d, "operations/check", buildJsonObject {
                 put("srcFs", source)
                 put("dstFs", dest)
@@ -668,7 +670,9 @@ class RcloneEngineImpl @Inject constructor(
      * every other file and continued. For a copy/backup ([tolerateFileErrors] true) a
      * non-fatal file-level error (`core/stats.fatalError == false`) is a PARTIAL SUCCESS:
      * return the terminal stats (carrying `errors = N`) so the worker can summarise rather
-     * than fail the whole run. A fatal abort, or a delete-mirror ([tolerateFileErrors]
+     * than fail the whole run, but only if the job did real work (something transferred or
+     * at least one file checked) and stats show `errors > 0`; a copy that failed before
+     * touching any file (unreachable server, 401, missing remote or source) throws. A fatal abort, or a delete-mirror ([tolerateFileErrors]
      * false), still throws. `core/stats` is fetched only on the success or tolerate paths,
      * so a mirror failure pays no extra round-trip before throwing.
      */
@@ -677,14 +681,18 @@ class RcloneEngineImpl @Inject constructor(
         status: JsonObject,
         group: String,
         tolerateFileErrors: Boolean,
+        requireWork: Boolean,
     ): SyncProgress {
         val success = status["success"]?.jsonPrimitive?.booleanOrNull ?: false
         // Stamp the run's stats group on the terminal emission so the worker can
         // scope its per-file failure query (core/transferred) to THIS run.
         if (success) return statsFor(d, group).copy(statsGroup = group)
         // A copy/backup treats a non-fatal file-level failure as partial success.
-        if (tolerateFileErrors) partialSuccessStats(d, group)?.let { return it.copy(statsGroup = group) }
-        throw classifyJobError(status["error"]?.jsonPrimitive?.contentOrNull ?: "sync failed")
+        val jobError = status["error"]?.jsonPrimitive?.contentOrNull ?: "sync failed"
+        if (tolerateFileErrors) {
+            partialSuccessStats(d, group, requireWork)?.let { return it.copy(statsGroup = group, lastError = jobError) }
+        }
+        throw classifyJobError(jobError)
     }
 
     /** Final transfer stats for a finished job, as [SyncProgress]. */
@@ -697,7 +705,7 @@ class RcloneEngineImpl @Inject constructor(
      * error. If the stats probe itself fails we can't confirm non-fatal, so return null
      * (don't mask the real job error) — and never swallow cancellation.
      */
-    private suspend fun partialSuccessStats(d: RcloneDaemon, group: String): SyncProgress? {
+    private suspend fun partialSuccessStats(d: RcloneDaemon, group: String, requireWork: Boolean): SyncProgress? {
         val finalStats = try {
             rc(d, CMD_CORE_STATS, buildJsonObject { put(KEY_GROUP, group) })
         } catch (e: CancellationException) {
@@ -705,8 +713,7 @@ class RcloneEngineImpl @Inject constructor(
         } catch (_: Throwable) {
             return null
         }
-        val fatal = finalStats["fatalError"]?.jsonPrimitive?.booleanOrNull ?: false
-        return if (fatal) null else finalStats.toSyncProgress()
+        return if (isPartialSuccess(finalStats, requireWork)) finalStats.toSyncProgress() else null
     }
 
     /**
@@ -717,6 +724,7 @@ class RcloneEngineImpl @Inject constructor(
      */
     private fun runJobWithProgress(
         tolerateFileErrors: Boolean = false,
+        requireWork: Boolean = true,
         stallTimeoutMs: Long = STALL_TIMEOUT_MS,
         start: suspend (RcloneDaemon) -> JsonObject,
     ): Flow<SyncProgress> = flow {
@@ -753,7 +761,7 @@ class RcloneEngineImpl @Inject constructor(
                 val finished = status["finished"]?.jsonPrimitive?.booleanOrNull ?: false
                 if (finished) {
                     jobFinished = true
-                    emit(finishedJobResult(d, status, group, tolerateFileErrors))
+                    emit(finishedJobResult(d, status, group, tolerateFileErrors, requireWork))
                     break
                 }
                 // Fetch stats only while running (drives the throttled UI update).
@@ -987,3 +995,18 @@ class RcloneEngineImpl @Inject constructor(
         fun rootFs(remoteName: String): String = "$remoteName:"
     }
 }
+
+/**
+ * True when a failed copy's final `core/stats` describe a partial success: not fatal,
+ * `errors > 0`, and (when [requireWork]) something transferred or at least one file
+ * checked. rclone reports `success:false` with `errors:0` when a copy never got going
+ * (server unreachable, 401, unknown remote) and `errors:1` with nothing transferred or
+ * checked for a missing source; neither is a backup.
+ */
+internal fun isPartialSuccess(stats: JsonObject, requireWork: Boolean): Boolean {
+    val fatal = stats["fatalError"]?.jsonPrimitive?.booleanOrNull == true
+    val didWork = stats.intStat("transfers") > 0 || stats.intStat("checks") > 0
+    return !fatal && stats.intStat("errors") > 0 && (didWork || !requireWork)
+}
+
+private fun JsonObject.intStat(key: String): Int = this[key]?.jsonPrimitive?.intOrNull ?: 0

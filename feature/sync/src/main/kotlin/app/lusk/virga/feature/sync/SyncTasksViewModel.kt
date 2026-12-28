@@ -61,7 +61,11 @@ data class SyncTasksUiState(
     val lifetimeBytes: Long = 0L,
     /** Total run count across all lifetime runs (from StatsRepository). */
     val lifetimeRuns: Long = 0L,
-)
+) {
+    /** True when a search query or non-ALL filter chip is active. */
+    val isFiltered: Boolean
+        get() = searchQuery.isNotBlank() || activeFilter != TaskFilter.ALL
+}
 
 @HiltViewModel
 class SyncTasksViewModel @Inject constructor(
@@ -179,6 +183,7 @@ class SyncTasksViewModel @Inject constructor(
     fun setSearch(query: String) = _controls.update { it.copy(query = query) }
     fun setFilter(filter: TaskFilter) = _controls.update { it.copy(filter = filter) }
     fun setSort(order: TaskSortOrder) = _controls.update { it.copy(sort = order) }
+    fun clearSearchAndFilters() = _controls.update { it.copy(query = "", filter = TaskFilter.ALL) }
 
     // --- Single-task actions -----------------------------------------------------
 

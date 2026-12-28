@@ -16,6 +16,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,12 +28,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +75,7 @@ fun SyncHistoryScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val pagedItems = viewModel.pagedRuns.collectAsLazyPagingItems()
     var overflowExpanded by remember { mutableStateOf(false) }
+    var showClearConfirm by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -109,7 +115,7 @@ fun SyncHistoryScreen(
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.sync_history_clear)) },
-                            onClick = { overflowExpanded = false; viewModel.clearHistory() },
+                            onClick = { overflowExpanded = false; showClearConfirm = true },
                         )
                     }
                 },
@@ -162,6 +168,48 @@ fun SyncHistoryScreen(
             }
         }
     }
+
+    if (showClearConfirm) {
+        ClearHistoryConfirmDialog(
+            onConfirm = {
+                showClearConfirm = false
+                viewModel.clearHistory()
+            },
+            onDismiss = { showClearConfirm = false },
+        )
+    }
+}
+
+@Composable
+private fun ClearHistoryConfirmDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                Icons.Filled.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+            )
+        },
+        title = { Text(stringResource(R.string.sync_history_clear_confirm_title)) },
+        text = { Text(stringResource(R.string.sync_history_clear_confirm_body)) },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+            ) { Text(stringResource(R.string.sync_history_clear_confirm_action)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.sync_history_clear_confirm_cancel))
+            }
+        },
+    )
 }
 
 private suspend fun shareExport(context: Context, viewModel: SyncHistoryViewModel, csv: Boolean) {

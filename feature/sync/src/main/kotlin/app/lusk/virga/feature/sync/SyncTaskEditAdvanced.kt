@@ -47,8 +47,12 @@ import app.lusk.virga.core.designsystem.theme.VirgaSpacing
 
 /** Collapsible Advanced section containing BW limits and buffer size. */
 @Composable
-internal fun AdvancedSection(form: SyncTaskForm, viewModel: SyncTaskEditViewModel) {
-    var expanded by remember { mutableStateOf(false) }
+internal fun AdvancedSection(
+    form: SyncTaskForm,
+    viewModel: SyncTaskEditViewModel,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(VirgaSpacing.sm)) {
         HorizontalDivider()
         Row(
@@ -57,7 +61,7 @@ internal fun AdvancedSection(form: SyncTaskForm, viewModel: SyncTaskEditViewMode
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(stringResource(R.string.sync_edit_advanced_title), style = MaterialTheme.typography.titleSmall)
-            TextButton(onClick = { expanded = !expanded }) {
+            TextButton(onClick = onToggleExpanded) {
                 Icon(
                     if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                     contentDescription = null,
@@ -67,109 +71,8 @@ internal fun AdvancedSection(form: SyncTaskForm, viewModel: SyncTaskEditViewMode
         }
         AnimatedVisibility(visible = expanded) {
             Column(verticalArrangement = Arrangement.spacedBy(VirgaSpacing.md)) {
-                ValidatedAsciiField(
-                    value = form.bwLimitWifi,
-                    onValueChange = { viewModel.update { f -> f.copy(bwLimitWifi = it) } },
-                    text = FieldText(
-                        R.string.sync_edit_field_bw_wifi,
-                        R.string.sync_edit_field_bw_wifi_placeholder,
-                        R.string.sync_edit_field_bw_wifi_hint,
-                    ),
-                    error = form.bwLimitWifiError,
-                )
-                ValidatedAsciiField(
-                    value = form.bwLimitMetered,
-                    onValueChange = { viewModel.update { f -> f.copy(bwLimitMetered = it) } },
-                    text = FieldText(
-                        R.string.sync_edit_field_bw_metered,
-                        R.string.sync_edit_field_bw_metered_placeholder,
-                        R.string.sync_edit_field_bw_metered_hint,
-                    ),
-                    error = form.bwLimitMeteredError,
-                )
-                ValidatedAsciiField(
-                    value = form.bufferSize,
-                    onValueChange = { viewModel.update { f -> f.copy(bufferSize = it) } },
-                    text = FieldText(
-                        R.string.sync_edit_field_buffer,
-                        R.string.sync_edit_field_buffer_placeholder,
-                        R.string.sync_edit_field_buffer_hint,
-                    ),
-                    error = form.bufferSizeError,
-                )
-                // B6: data cap per run (MaxTransfer + CutoffMode=CAUTIOUS)
-                ValidatedAsciiField(
-                    value = form.maxTransfer,
-                    onValueChange = { viewModel.update { f -> f.copy(maxTransfer = it) } },
-                    text = FieldText(
-                        R.string.sync_edit_field_max_transfer,
-                        R.string.sync_edit_field_max_transfer_placeholder,
-                        R.string.sync_edit_field_max_transfer_hint,
-                    ),
-                    error = form.maxTransferError,
-                )
-                // ---- WS3.1 Tier-2 options ------------------------------------
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.sync_edit_field_checksum)) },
-                    supportingContent = { Text(stringResource(R.string.sync_edit_field_checksum_hint)) },
-                    trailingContent = {
-                        Switch(
-                            checked = form.checksum,
-                            onCheckedChange = { viewModel.update { f -> f.copy(checksum = it) } },
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = form.backupDir,
-                    onValueChange = { viewModel.update { f -> f.copy(backupDir = it) } },
-                    label = { Text(stringResource(R.string.sync_edit_field_backup_dir)) },
-                    placeholder = { Text(stringResource(R.string.sync_edit_field_backup_dir_placeholder)) },
-                    supportingText = { Text(stringResource(R.string.sync_edit_field_backup_dir_hint)) },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Next,
-                    ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = form.maxDeleteText,
-                    onValueChange = { raw ->
-                        val n = raw.filter { it.isDigit() }
-                        viewModel.update { f ->
-                            f.copy(maxDeleteText = n, maxDelete = n.toIntOrNull())
-                        }
-                    },
-                    label = { Text(stringResource(R.string.sync_edit_field_max_delete)) },
-                    placeholder = { Text(stringResource(R.string.sync_edit_field_max_delete_placeholder)) },
-                    supportingText = { Text(stringResource(R.string.sync_edit_field_max_delete_hint)) },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Next,
-                    ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = form.extraConfig,
-                    onValueChange = { viewModel.update { f -> f.copy(extraConfig = it) } },
-                    label = { Text(stringResource(R.string.sync_edit_field_extra_config)) },
-                    placeholder = { Text(stringResource(R.string.sync_edit_field_extra_config_placeholder)) },
-                    isError = form.extraConfigError != null,
-                    supportingText = if (form.extraConfigError != null) {
-                        { Text(form.extraConfigError!!) }
-                    } else {
-                        { Text(stringResource(R.string.sync_edit_field_extra_config_hint)) }
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
-                        imeAction = ImeAction.Done,
-                    ),
-                    singleLine = false,
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                AdvancedTransferFields(form = form, viewModel = viewModel)
+                AdvancedTierTwoFields(form = form, viewModel = viewModel)
                 // B8: per-task retry configuration
                 RetryConfigSection(form = form, viewModel = viewModel)
                 // B10: sync-group and sort order
@@ -179,6 +82,121 @@ internal fun AdvancedSection(form: SyncTaskForm, viewModel: SyncTaskEditViewMode
             }
         }
     }
+}
+
+@Composable
+private fun AdvancedTransferFields(form: SyncTaskForm, viewModel: SyncTaskEditViewModel) {
+    ValidatedAsciiField(
+        value = form.bwLimitWifi,
+        onValueChange = { viewModel.update { f -> f.copy(bwLimitWifi = it) } },
+        text = FieldText(
+            R.string.sync_edit_field_bw_wifi,
+            R.string.sync_edit_field_bw_wifi_placeholder,
+            R.string.sync_edit_field_bw_wifi_hint,
+        ),
+        error = form.bwLimitWifiError,
+    )
+    ValidatedAsciiField(
+        value = form.bwLimitMetered,
+        onValueChange = { viewModel.update { f -> f.copy(bwLimitMetered = it) } },
+        text = FieldText(
+            R.string.sync_edit_field_bw_metered,
+            R.string.sync_edit_field_bw_metered_placeholder,
+            R.string.sync_edit_field_bw_metered_hint,
+        ),
+        error = form.bwLimitMeteredError,
+    )
+    ValidatedAsciiField(
+        value = form.bufferSize,
+        onValueChange = { viewModel.update { f -> f.copy(bufferSize = it) } },
+        text = FieldText(
+            R.string.sync_edit_field_buffer,
+            R.string.sync_edit_field_buffer_placeholder,
+            R.string.sync_edit_field_buffer_hint,
+        ),
+        error = form.bufferSizeError,
+    )
+    // B6: data cap per run (MaxTransfer + CutoffMode=CAUTIOUS)
+    ValidatedAsciiField(
+        value = form.maxTransfer,
+        onValueChange = { viewModel.update { f -> f.copy(maxTransfer = it) } },
+        text = FieldText(
+            R.string.sync_edit_field_max_transfer,
+            R.string.sync_edit_field_max_transfer_placeholder,
+            R.string.sync_edit_field_max_transfer_hint,
+        ),
+        error = form.maxTransferError,
+    )
+}
+
+@Composable
+private fun AdvancedTierTwoFields(form: SyncTaskForm, viewModel: SyncTaskEditViewModel) {
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.sync_edit_field_checksum)) },
+        supportingContent = { Text(stringResource(R.string.sync_edit_field_checksum_hint)) },
+        trailingContent = {
+            Switch(
+                checked = form.checksum,
+                onCheckedChange = { viewModel.update { f -> f.copy(checksum = it) } },
+            )
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = form.backupDir,
+        onValueChange = { viewModel.update { f -> f.copy(backupDir = it) } },
+        label = { Text(stringResource(R.string.sync_edit_field_backup_dir)) },
+        placeholder = { Text(stringResource(R.string.sync_edit_field_backup_dir_placeholder)) },
+        supportingText = { Text(stringResource(R.string.sync_edit_field_backup_dir_hint)) },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Uri,
+            imeAction = ImeAction.Next,
+        ),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = form.maxDeleteText,
+        onValueChange = { raw ->
+            val n = raw.filter { it.isDigit() }
+            viewModel.update { f ->
+                f.copy(maxDeleteText = n, maxDelete = n.toIntOrNull())
+            }
+        },
+        label = { Text(stringResource(R.string.sync_edit_field_max_delete)) },
+        placeholder = { Text(stringResource(R.string.sync_edit_field_max_delete_placeholder)) },
+        supportingText = { Text(stringResource(R.string.sync_edit_field_max_delete_hint)) },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Number,
+            imeAction = ImeAction.Next,
+        ),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    AdvancedExtraConfigField(form = form, viewModel = viewModel)
+}
+
+@Composable
+private fun AdvancedExtraConfigField(form: SyncTaskForm, viewModel: SyncTaskEditViewModel) {
+    OutlinedTextField(
+        value = form.extraConfig,
+        onValueChange = { viewModel.update { f -> f.copy(extraConfig = it) } },
+        label = { Text(stringResource(R.string.sync_edit_field_extra_config)) },
+        placeholder = { Text(stringResource(R.string.sync_edit_field_extra_config_placeholder)) },
+        isError = form.extraConfigError != null,
+        supportingText = if (form.extraConfigError != null) {
+            { Text(form.extraConfigError) }
+        } else {
+            { Text(stringResource(R.string.sync_edit_field_extra_config_hint)) }
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Ascii,
+            imeAction = ImeAction.Done,
+        ),
+        singleLine = false,
+        minLines = 2,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 /** Static label/placeholder/hint string resources for a [ValidatedAsciiField]. */

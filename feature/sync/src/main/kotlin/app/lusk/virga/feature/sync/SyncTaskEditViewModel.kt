@@ -120,6 +120,7 @@ data class SyncTaskForm(
     val nameTouched: Boolean = false,
     val sourcePathTouched: Boolean = false,
     val remoteNameTouched: Boolean = false,
+    val remotePathTouched: Boolean = false,
     val submitAttempted: Boolean = false,
     /** Original creation time for an existing task; 0 for a new one. Preserved on
      *  save so editing a task doesn't reset its creation timestamp. */
@@ -137,7 +138,43 @@ data class SyncTaskForm(
     // An empty destination resolves to the remote ROOT ("remoteName:"), which is
     // almost never intended and is dangerous; require an explicit path.
     val remotePathError: String? get() =
-        if (submitAttempted && remotePath.isBlank()) "Destination is required (e.g. Backups/Photos)" else null
+        if ((remotePathTouched || submitAttempted) && remotePath.isBlank()) {
+            "Destination is required (e.g. Backups/Photos)"
+        } else null
+
+    /** Errors located inside the collapsible Advanced section. */
+    val advancedErrors: List<String>
+        get() = listOfNotNull(
+            bwLimitWifiError,
+            bwLimitMeteredError,
+            bufferSizeError,
+            maxTransferError,
+            extraConfigError,
+        )
+
+    /** True when any field inside the collapsible Advanced section is invalid. */
+    val hasAdvancedError: Boolean
+        get() = advancedErrors.isNotEmpty()
+
+    /** Errors located in the main (non-Advanced) form body. */
+    val basicErrors: List<String>
+        get() = listOfNotNull(
+            nameError,
+            sourcePathError,
+            remoteNameError,
+            remotePathError,
+            directionError,
+            customIntervalError,
+            scheduleDaysError,
+            minSizeError,
+            maxSizeError,
+            minAgeError,
+            maxAgeError,
+        )
+
+    /** First active validation message in display order, or null when none are shown. */
+    val firstValidationError: String?
+        get() = (basicErrors + advancedErrors).firstOrNull()
 
     /** Whether the "specific days & time" calendar schedule mode is selected. */
     val isCalendarSchedule: Boolean get() = intervalMinutes == CALENDAR_SENTINEL
@@ -176,6 +213,9 @@ class SyncTaskEditViewModel @Inject constructor(
 
     private val _form = MutableStateFlow(SyncTaskForm())
     val form: StateFlow<SyncTaskForm> = _form.asStateFlow()
+
+    private val _advancedExpanded = MutableStateFlow(false)
+    val advancedExpanded: StateFlow<Boolean> = _advancedExpanded.asStateFlow()
 
     init {
         // When the remote file browser (opened via the destination "Browse"
@@ -321,6 +361,8 @@ class SyncTaskEditViewModel @Inject constructor(
     fun touchName() = _form.update { it.copy(nameTouched = true) }
     fun touchSourcePath() = _form.update { it.copy(sourcePathTouched = true) }
     fun touchRemoteName() = _form.update { it.copy(remoteNameTouched = true) }
+    fun touchRemotePath() = _form.update { it.copy(remotePathTouched = true) }
+    fun toggleAdvanced() = _advancedExpanded.update { !it }
 
     fun update(transform: (SyncTaskForm) -> SyncTaskForm) = _form.update { current ->
         val raw = transform(current)
@@ -379,7 +421,12 @@ class SyncTaskEditViewModel @Inject constructor(
     fun save(onSaved: () -> Unit) {
         _form.update { it.copy(submitAttempted = true) }
         val form = _form.value
-        if (!form.isValid) return
+        if (!form.isValid) {
+            if (form.hasAdvancedError) {
+                _advancedExpanded.value = true
+            }
+            return
+        }
         viewModelScope.launch {
             val task = SyncTask(
                 id = form.id,
