@@ -242,9 +242,9 @@ class AddAccountRoutingViewModelTest {
             advanceUntilIdle()
             vm.reauthRemote("my-drive")
             advanceUntilIdle()
-            val reauthSlot = slot<OAuthTokenExchanger.PendingAuth>()
-            verify(atLeast = 2) { tokenExchanger.authorizeUrl(capture(reauthSlot)) }
-            store.emit(OAuthResult.Success(state = reauthSlot.captured.state, code = "EXAMPLE_CODE_2"))
+            val captured = mutableListOf<OAuthTokenExchanger.PendingAuth>()
+            verify(exactly = 2) { tokenExchanger.authorizeUrl(capture(captured)) }
+            store.emit(OAuthResult.Success(state = captured.last().state, code = "EXAMPLE_CODE_2"))
             advanceUntilIdle()
 
             assertThat(vm.uiState.value.addedRemoteName).isNull()

@@ -304,7 +304,7 @@ class AddAccountFlowsComposeTest {
         rotationCount++
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Add cloud account").assertIsDisplayed()
+        composeRule.onNodeWithText("Create").assertIsDisplayed()
         composeRule.onNodeWithText("my-sftp").assertIsDisplayed()
         composeRule.onNodeWithText("files.example.org").assertIsDisplayed()
         assertThat(vm.uiState.value.addSheetOpen).isTrue()

@@ -75,19 +75,17 @@ internal class SystemOAuthFlow(
         // dead-end at the post-sign-in `pending.remoteName.isBlank()` check with a
         // misleading "state mismatch" message. Bail before launching the browser.
         if (remoteName.isBlank()) {
-            if (isReauth) onReauthComplete(remoteName, false)
-            transient.value = transient.value.copy(
-                message = context.getString(R.string.remotes_msg_enter_name_first),
-            )
+            failStart(remoteName, isReauth, context.getString(R.string.remotes_msg_enter_name_first))
             return
         }
         // Prefer the user's own client ID over the shared built-in one.
         val override = oauthKeyStore.clientId(provider.id)
         val clientId = override ?: oauthConfig.clientId(provider.id)
         if (clientId.isBlank()) {
-            if (isReauth) onReauthComplete(remoteName, false)
-            transient.value = transient.value.copy(
-                message = context.getString(R.string.remotes_msg_oauth_not_configured, provider.displayName),
+            failStart(
+                remoteName,
+                isReauth,
+                context.getString(R.string.remotes_msg_oauth_not_configured, provider.displayName),
             )
             return
         }
@@ -102,7 +100,7 @@ internal class SystemOAuthFlow(
         // refused and the user-facing message is already set.
         val redirectUri = resolveRedirectUri(provider, clientId, override)
         if (redirectUri == null) {
-            if (isReauth) onReauthComplete(remoteName, false)
+            failStart(remoteName, isReauth)
             return
         }
         val pending = OAuthTokenExchanger.PendingAuth(
@@ -120,6 +118,11 @@ internal class SystemOAuthFlow(
         oauthStore.startPending(pending, ownerId)
         transient.value = transient.value.copy(oauthInProgress = true, message = null)
         onLaunchUrl(tokenExchanger.authorizeUrl(pending))
+    }
+
+    private fun failStart(remoteName: String, isReauth: Boolean, message: String? = null) {
+        if (isReauth) onReauthComplete(remoteName, false)
+        if (message != null) transient.value = transient.value.copy(message = message)
     }
 
     /**
