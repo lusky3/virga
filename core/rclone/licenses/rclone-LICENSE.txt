@@ -1,4 +1,4 @@
-rclone — bundled as lib/<abi>/librclone.so, built from source (pinned v1.74.2).
+rclone — bundled as lib/<abi>/librclone.so, built from source (pinned v1.76.1).
 Upstream: https://github.com/rclone/rclone   License: MIT
 ----------------------------------------------------------------------
 

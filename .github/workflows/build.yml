@@ -4,9 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Weekly — drives the rclone-update-check job (which guards on `schedule`).
-  schedule:
-    - cron: '0 8 * * 1'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -23,10 +20,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-26.04
-    # The weekly `schedule` exists only to drive the rclone-update-check job; the
-    # full build (NDK + rclone cross-compile + every flavor) shouldn't run on cron.
-    # It still runs on every push and PR.
-    if: github.event_name != 'schedule'
     # The `dev` environment holds the debug-keystore + debug OAuth client-ID
     # secrets. It has no protection rules, so this doesn't gate PR builds. Fork
     # PRs don't receive the secrets — the steps below degrade gracefully and the
@@ -62,7 +55,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: '1.25.x'
+          go-version: ${{ env.MIN_GO_VERSION }}
 
       - name: Set up Android SDK
         # SEC-F2: third-party action pinned to a commit SHA (not a mutable tag).
@@ -82,7 +75,9 @@ jobs:
             core/rclone/src/main/jniLibs
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: rclone-${{ env.RCLONE_VERSION }}-ndk${{ env.NDK_VERSION }}
+          # The hash covers the rclone version and commit, NDK, Go version and the
+          # build script, so a change to any of them misses the cache.
+          key: rclone-${{ hashFiles('scripts/rclone-versions.env', 'scripts/build-rclone.sh') }}
 
       - name: Build rclone binaries
         run: ./scripts/build-rclone.sh
@@ -303,14 +298,3 @@ jobs:
         env:
           HAS_GG: ${{ secrets.GIT_GUARDIAN_TOKEN != '' }}
           GITGUARDIAN_API_KEY: ${{ secrets.GIT_GUARDIAN_TOKEN }}
-
-  rclone-update-check:
-    # Weekly check for a newer rclone release; opens nothing automatically here,
-    # just surfaces the latest tag in the job summary for a maintainer to bump.
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Latest rclone release
-        run: |
-          latest=$(curl --proto "=https" --tlsv1.2 -fsSL https://api.github.com/repos/rclone/rclone/releases/latest | jq -r .tag_name)
-          echo "Latest rclone: $latest (pinned: ${RCLONE_VERSION})" >> "$GITHUB_STEP_SUMMARY"

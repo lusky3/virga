@@ -6,8 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The bundled rclone is updated from 1.74.2 to 1.76.1, which includes security fixes in rclone and in Go's networking libraries.
+
 ### Fixed
 
+- Two-way sync tasks no longer fail when "Max deletes before abort" is set above 100. That limit only applies to mirror tasks, as the field already says.
 - The first-sync wizard no longer offers Two-way for a folder picked with Android's folder picker. Two-way is greyed out with a short explanation, and choosing such a folder after picking Two-way switches the direction to Upload, instead of saving a task that then refused to run.
 - Another app can no longer slip Virga's own private files (such as saved sign-in keys) into a share. Sharing to Virga now accepts only files from other apps, lists their names before you tap Upload, and says how many items were left out. A share with no file, such as plain text, now explains that there is nothing to upload instead of closing. If an upload fails, the share screen now stays open and says so instead of closing after a moment.
 - With App Lock on, the share screen, the widget setup screen and the "Sync all" shortcut now ask you to unlock before showing your accounts or tasks or starting a sync. With App Lock off they work as before.

@@ -259,6 +259,24 @@ class RcloneJsonTest {
         assertThat(opts.first { it.name == "access_key_id" }.sensitive).isFalse()
     }
 
+    // --- MaxDelete is a count for one-way runs, a percentage (<= 100) for bisync ---
+
+    @Test
+    fun `putConfig sends MaxDelete count for SyncOptions`() {
+        val obj = buildJsonObject {
+            putConfig(SyncOptions(direction = SyncDirection.UPLOAD, maxDelete = 500))
+        }
+        assertThat(obj["_config"]!!.jsonObject["MaxDelete"]?.jsonPrimitive?.contentOrNull).isEqualTo("500")
+    }
+
+    @Test
+    fun `putConfig never sends MaxDelete for BisyncOptions`() {
+        val obj = buildJsonObject {
+            putConfig(BisyncOptions(maxDelete = 500, extraConfig = mapOf("MaxDelete" to 500)))
+        }
+        assertThat(obj["_config"]!!.jsonObject.containsKey("MaxDelete")).isFalse()
+    }
+
     // --- B7: putConfig ConflictResolve (bisync only) -----------------------
 
     @Test

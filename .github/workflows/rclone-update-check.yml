@@ -1,0 +1,49 @@
+name: rclone update check
+
+# Weekly: compare the pinned rclone version with the latest stable release and keep
+# one GitHub issue open while they differ. Separate from Build so it neither builds
+# anything nor sends a "Build: success" message to Discord.
+on:
+  schedule:
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # checkout, to read scripts/rclone-versions.env
+      issues: write # open, update or close the single tracking issue
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Compare pinned and latest rclone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          . scripts/rclone-versions.env
+          latest=$(gh api repos/rclone/rclone/releases/latest --jq .tag_name)
+          echo "Latest rclone: $latest (pinned: $RCLONE_VERSION)" >> "$GITHUB_STEP_SUMMARY"
+          title="rclone update available"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" \
+            --json number,title --jq "map(select(.title | startswith(\"$title\"))) | .[0].number // empty")
+          if [[ "$latest" == "$RCLONE_VERSION" ]]; then
+            if [[ -n "$existing" ]]; then
+              gh issue close "$existing" --comment "Pinned rclone is now $latest, which is the latest release."
+            fi
+            exit 0
+          fi
+          body="Pinned rclone is $RCLONE_VERSION; the latest stable release is $latest.
+
+          Release notes: https://github.com/rclone/rclone/releases/tag/$latest
+
+          To update: set RCLONE_VERSION and RCLONE_COMMIT in scripts/rclone-versions.env (check the commit with \`git ls-remote https://github.com/rclone/rclone 'refs/tags/$latest^{}'\`), and review the release notes for remote-control API, config/providers, sign-in, bisync and MaxDelete changes."
+          if [[ -n "$existing" ]]; then
+            gh issue edit "$existing" --title "$title: $latest" --body "$body"
+          else
+            gh issue create --title "$title: $latest" --body "$body"
+          fi

@@ -144,27 +144,43 @@ internal fun JsonObjectBuilder.putConfig(config: RcloneRunConfig) {
         // WS3.1 Tier-2 options
         if (config.checksum) put("CheckSum", true)
         if (!config.backupDir.isNullOrBlank()) put("BackupDir", config.backupDir)
-        config.maxDelete?.let { put("MaxDelete", it) }
         // B6: data cap — stop before exceeding the cap (CAUTIOUS mode).
         if (!config.maxTransfer.isNullOrBlank()) {
             put("MaxTransfer", config.maxTransfer)
             put("CutoffMode", "CAUTIOUS")
         }
+        putModeSpecificConfig(config)
+        putExtraConfig(config)
+    }
+}
+
+/**
+ * Options whose meaning differs between one-way and two-way runs. MaxDelete is a file count
+ * for one-way runs; for bisync rclone 1.76 reads the same key as a percentage and rejects
+ * anything above 100, so it is never sent for a two-way run (putExtraConfig drops it too).
+ */
+private fun JsonObjectBuilder.putModeSpecificConfig(config: RcloneRunConfig) {
+    if (config !is BisyncOptions) {
+        config.maxDelete?.let { put("MaxDelete", it) }
+    } else if (!config.conflictResolve.isNullOrBlank()) {
         // B7: bisync conflict-resolve strategy.
-        if (config is BisyncOptions && !config.conflictResolve.isNullOrBlank()) {
-            put("ConflictResolve", config.conflictResolve)
-        }
-        // Merge power-user extra config entries. The Map<String, Any> contract
-        // guarantees values are Boolean, Number, or String (enforced by
-        // ExtraConfigParser before this point). Applied LAST, so an explicit
-        // extraConfig entry (e.g. "CheckSum=false") intentionally overrides the
-        // matching typed toggle above — the raw box is the power-user escape hatch.
-        config.extraConfig.forEach { (key, value) ->
-            when (value) {
-                is Boolean -> put(key, JsonPrimitive(value))
-                is Number -> put(key, JsonPrimitive(value))
-                else -> put(key, JsonPrimitive(value.toString()))
-            }
+        put("ConflictResolve", config.conflictResolve)
+    }
+}
+
+/**
+ * Merges power-user extra config entries. The Map<String, Any> contract guarantees values
+ * are Boolean, Number, or String (enforced by ExtraConfigParser before this point). Applied
+ * LAST, so an explicit extraConfig entry (e.g. "CheckSum=false") intentionally overrides the
+ * matching typed toggle above - the raw box is the power-user escape hatch.
+ */
+private fun JsonObjectBuilder.putExtraConfig(config: RcloneRunConfig) {
+    val entries = if (config is BisyncOptions) config.extraConfig - "MaxDelete" else config.extraConfig
+    entries.forEach { (key, value) ->
+        when (value) {
+            is Boolean -> put(key, JsonPrimitive(value))
+            is Number -> put(key, JsonPrimitive(value))
+            else -> put(key, JsonPrimitive(value.toString()))
         }
     }
 }
