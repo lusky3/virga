@@ -29,12 +29,12 @@ class OnboardingViewModel @Inject constructor(
     /**
      * Persists the onboarding-complete flag. On builds that ship crash reporting
      * (github/play — [BuildConfig.CRASH_REPORTING_AVAILABLE]) it also records the
-     * user's first-launch consent choice ([crashReportingEnabled]); the default
-     * follows the flavor ([BuildConfig.CRASH_REPORTING_DEFAULT_ON]: opt-out on
-     * github, opt-in on play). On fdroid (no Sentry SDK) the consent is not written.
+     * user's first-launch consent choice ([crashReportingEnabled]); it defaults to
+     * off, so Skip (or any exit that didn't go through the consent switch) is a "no".
+     * On fdroid (no Sentry SDK) the consent is not written.
      */
     fun completeOnboarding(
-        crashReportingEnabled: Boolean = app.lusk.virga.BuildConfig.CRASH_REPORTING_DEFAULT_ON,
+        crashReportingEnabled: Boolean = false,
     ) = viewModelScope.launch {
         if (app.lusk.virga.BuildConfig.CRASH_REPORTING_AVAILABLE) {
             preferences.setCrashReportingEnabled(crashReportingEnabled)

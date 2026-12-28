@@ -6,12 +6,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Privacy
+
+- Crash reporting is now off by default in every version, including the GitHub one. Tapping Skip
+  during setup always means no, and the choice you make survives rotating the screen. A "yes"
+  saved by an earlier version is ignored, so you start at off and can turn it on in Settings.
+- The privacy policy link in About works again, and the policy now matches what each version does.
+- Run logs and crash reports now hide more kinds of credentials (rclone `pass`, keys, SAS
+  URLs, connection strings, Authorization headers), and crash reports also hide local paths,
+  including ones that contain spaces. The app no longer claims that account and folder names are removed from crash reports.
+
 ### Changed
 
 - The bundled rclone is updated from 1.74.2 to 1.76.1, which includes security fixes in rclone and in Go's networking libraries.
 
 ### Fixed
 
+- Setup on the Google Play version no longer shows a "Storage access not yet granted" page for
+  all-files access it never asks for, and the battery page now explains the settings list that
+  version really opens.
+- On every permission page in setup the button says what it does (for example "Open battery
+  settings"), and a "Continue without" button lets you move on without granting.
 - A scheduled day-and-time backup that is due but waiting for Wi-Fi, charging or storage is no longer cancelled when you open the app, the phone restarts or you cancel another run; it still runs once the conditions are met. Cancelling a run of an interval schedule no longer restarts it the next time the app opens or the phone restarts. Changing a running task to a day-and-time schedule or to manual-only no longer leaves the old schedule firing or stops the running sync, and a day-and-time run that starts a moment early still queues the next one.
 - Adding Google Drive, OneDrive, and Dropbox accounts now works without built-in
   OAuth client IDs (including on F-Droid builds) by routing to rclone sign-in

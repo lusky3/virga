@@ -292,7 +292,7 @@ private fun AboutReferenceLinks(openUrl: (String) -> Unit) {
     )
     SettingsLinkRow(
         label = stringResource(R.string.settings_item_privacy_policy),
-        onClick = { openUrl("https://virga.lusk.app/privacy") },
+        onClick = { openUrl("https://github.com/lusky3/virga/blob/main/docs/privacy-policy.md") },
         leadingIcon = Icons.Outlined.Shield,
         opensExternally = true,
         externalLinkDescription = opensExternally,

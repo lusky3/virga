@@ -35,6 +35,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -73,18 +73,13 @@ fun OnboardingScreen(
     viewModel: OnboardingViewModel = hiltViewModel(),
 ) {
     val crashAvailable = app.lusk.virga.BuildConfig.CRASH_REPORTING_AVAILABLE
-    val pages = buildOnboardingPages(crashAvailable)
+    val storagePresent = app.lusk.virga.BuildConfig.SDCARD_ACCESS_AVAILABLE
+    val pages = buildOnboardingPages(crashAvailable, storagePresent)
     val notifPresent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val pageIndices = PageIndices(
-        storage = 1,
-        battery = 2,
-        notif = if (notifPresent) 3 else -1,
-    )
-    // First-launch crash-reporting consent. Initial state follows the flavor:
-    // opt-out (on) for github, opt-in (off) for play. Persisted on completion.
-    var crashConsent by remember {
-        mutableStateOf(app.lusk.virga.BuildConfig.CRASH_REPORTING_DEFAULT_ON)
-    }
+    val pageIndices = computePageIndices(storagePresent, notifPresent)
+    // First-launch crash-reporting consent. Always starts off; only the switch on the
+    // consent page turns it on. rememberSaveable so a rotation keeps the choice.
+    var crashConsent by rememberSaveable { mutableStateOf(false) }
 
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
@@ -96,7 +91,8 @@ fun OnboardingScreen(
 
     // Track whether permissions are currently granted so we can reflect
     // granted vs still-needed after the user returns from system settings.
-    var storageGranted by remember { mutableStateOf(isStorageGranted(context)) }
+    // Not checked on builds without all-files access (Play): the page doesn't exist.
+    var storageGranted by remember { mutableStateOf(!storagePresent || isStorageGranted(context)) }
     var batteryExempt by remember { mutableStateOf(isBatteryExempt(context)) }
     var notifGranted by remember { mutableStateOf(isNotifGranted(context)) }
     // Permission pages whose system intent we've already launched. Lets the user
@@ -109,7 +105,7 @@ fun OnboardingScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                storageGranted = isStorageGranted(context)
+                storageGranted = !storagePresent || isStorageGranted(context)
                 batteryExempt = isBatteryExempt(context)
                 notifGranted = isNotifGranted(context)
             }
@@ -143,18 +139,18 @@ fun OnboardingScreen(
             ) { pageIndex ->
                 val page = pages[pageIndex]
                 // Show a status hint on permission pages when already granted or still needed.
-                val statusHint = when (pageIndex) {
-                    pageIndices.storage -> if (storageGranted) {
+                val statusHint = when {
+                    pageIndex == pageIndices.storage -> if (storageGranted) {
                         stringResource(R.string.onboarding_storage_granted)
                     } else {
                         stringResource(R.string.onboarding_storage_needed)
                     }
-                    pageIndices.battery -> if (batteryExempt) {
+                    pageIndex == pageIndices.battery -> if (batteryExempt) {
                         stringResource(R.string.onboarding_battery_exempt)
                     } else {
                         stringResource(R.string.onboarding_battery_needed)
                     }
-                    pageIndices.notif -> if (notifGranted) {
+                    pageIndex == pageIndices.notif -> if (notifGranted) {
                         stringResource(R.string.onboarding_notif_granted)
                     } else {
                         stringResource(R.string.onboarding_notif_needed)
@@ -180,12 +176,22 @@ fun OnboardingScreen(
             val pageSatisfied = pageIsSatisfied(page, pageIndices,
                 storageGranted, batteryExempt, notifGranted)
             // a11y-05: on permission pages, the first tap on an unsatisfied page
-            // launches a system permission request instead of advancing — override the
-            // semantic onClick label to say so.
+            // launches a system permission request instead of advancing, and the visible
+            // button text says so.
             val willLaunchIntent = !pageSatisfied &&
                 page !in intentLaunchedPages &&
                 pageIndices.isPermissionPage(page)
             val actionLabel = permissionActionLabel(willLaunchIntent, page, pageIndices)
+
+            // On a permission page nobody is forced to grant: this moves on without it.
+            if (willLaunchIntent) {
+                TextButton(
+                    onClick = {
+                        scope.launch { pagerState.animateScrollToPage(page + 1) }
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) { Text(stringResource(R.string.onboarding_btn_continue_without)) }
+            }
 
             Row(
                 Modifier.fillMaxWidth().padding(top = VirgaSpacing.md),
@@ -198,8 +204,9 @@ fun OnboardingScreen(
                         scope.launch { pagerState.animateScrollToPage(page - 1) }
                     }) { Text(stringResource(R.string.onboarding_btn_back)) }
                 } else {
+                    // Skip always means "no" to crash reporting, whatever the switch says.
                     TextButton(onClick = {
-                        viewModel.completeOnboarding(crashConsent); onFinished()
+                        viewModel.completeOnboarding(crashReportingEnabled = false); onFinished()
                     }) { Text(stringResource(R.string.onboarding_btn_skip)) }
                 }
 
@@ -231,15 +238,13 @@ fun OnboardingScreen(
                             scope.launch { pagerState.animateScrollToPage(page + 1) }
                         }
                     },
-                    modifier = if (actionLabel != null) {
-                        Modifier.semantics { onClick(label = actionLabel, action = null) }
-                    } else {
-                        Modifier
-                    },
                 ) {
+                    // The button says what it does: "Open ... settings" until the system
+                    // page has been opened, then "Next".
                     Text(
-                        if (isLastPage) stringResource(R.string.onboarding_btn_add_first_remote)
-                        else stringResource(R.string.onboarding_btn_next),
+                        actionLabel
+                            ?: if (isLastPage) stringResource(R.string.onboarding_btn_add_first_remote)
+                            else stringResource(R.string.onboarding_btn_next),
                     )
                 }
             }
@@ -283,8 +288,7 @@ private fun PageContent(title: String, body: String, statusHint: String? = null)
 
 /**
  * Crash-reporting consent page (github/play only). Same layout as [PageContent] plus a
- * Switch the user toggles; the initial state is the flavor default (opt-out on github,
- * opt-in on play) and the choice is persisted when onboarding completes.
+ * Switch the user toggles; it starts off in every flavor and the choice is persisted when onboarding completes.
  */
 @Composable
 private fun CrashConsentPage(
@@ -369,11 +373,11 @@ private fun PageIndicator(pageCount: Int, current: Int) {
 
 private data class Page(val title: String, val body: String, val isCrashConsent: Boolean = false)
 
-// Onboarding copy varies by distribution: F-Droid / GitHub builds get the
-// full "SD card access" pitch; Play Store builds soften it since Play review
-// is hostile to MANAGE_EXTERNAL_STORAGE for general sync apps.
+// Onboarding pages vary by distribution: F-Droid / GitHub builds get the storage
+// ("All files access") page; Play Store builds have none, since they don't request
+// MANAGE_EXTERNAL_STORAGE, and use Play-specific battery wording.
 @Composable
-private fun buildOnboardingPages(crashAvailable: Boolean): List<Page> = buildList {
+private fun buildOnboardingPages(crashAvailable: Boolean, storagePresent: Boolean): List<Page> = buildList {
     val welcomeBody = stringResource(
         if (app.lusk.virga.BuildConfig.SDCARD_ACCESS_AVAILABLE) {
             R.string.onboarding_welcome_body_foss
@@ -381,19 +385,27 @@ private fun buildOnboardingPages(crashAvailable: Boolean): List<Page> = buildLis
             R.string.onboarding_welcome_body_play
         },
     )
-    val storageBody = stringResource(
-        if (app.lusk.virga.BuildConfig.SDCARD_ACCESS_AVAILABLE) {
-            R.string.onboarding_storage_body_foss
-        } else {
-            R.string.onboarding_storage_body_play
-        },
-    )
     add(Page(title = stringResource(R.string.onboarding_welcome_title), body = welcomeBody))
-    add(Page(title = stringResource(R.string.onboarding_storage_title), body = storageBody))
+    // No storage page on the Play build: it has no all-files permission to ask for.
+    if (storagePresent) {
+        add(
+            Page(
+                title = stringResource(R.string.onboarding_storage_title),
+                body = stringResource(R.string.onboarding_storage_body_foss),
+            ),
+        )
+    }
+    // The direct "allow background use" prompt isn't available on Play (see
+    // openBatterySettings), so its page tells the user to use the settings list.
+    val batteryBody = if (app.lusk.virga.BuildConfig.DISTRIBUTION == "play") {
+        R.string.onboarding_battery_body_play
+    } else {
+        R.string.onboarding_battery_body
+    }
     add(
         Page(
             title = stringResource(R.string.onboarding_battery_title),
-            body = stringResource(R.string.onboarding_battery_body),
+            body = stringResource(batteryBody),
         ),
     )
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
