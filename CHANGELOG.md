@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Scheduled day-and-time syncs no longer stop for good after a failed run, and a cancelled or edited schedule no longer leaves extra runs behind. Cancelling a run (from the notification, the task list or the summary) now keeps the schedule, "Cancel all" cancels the running syncs instead of starting new ones, and schedules lost under earlier versions are restored when the app starts.
 - Picking a local folder in the task editor or first-sync wizard no longer crashes on Android 8 to 10 (API 26 to 29).
 - Searching or filtering sync tasks to zero matches now keeps the search bar and filters visible and offers a Clear filters button.
 - Clearing sync history now asks for confirmation and warns that all history will be permanently removed.

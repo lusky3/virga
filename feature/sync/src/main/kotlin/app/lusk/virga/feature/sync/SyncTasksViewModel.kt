@@ -192,7 +192,15 @@ class SyncTasksViewModel @Inject constructor(
         _message.value = context.getString(R.string.sync_tasks_msg_sync_started)
     }
 
-    fun cancelSync(taskId: Long) = scheduler.cancel(taskId)
+    /** Stops the current run of [taskId] and keeps its schedule. */
+    fun cancelSync(taskId: Long) {
+        viewModelScope.launch { scheduler.cancelRun(taskId) }
+    }
+
+    /** Stops every run in progress, scheduled ones included, and keeps all schedules. */
+    fun cancelAllRuns() {
+        viewModelScope.launch { scheduler.cancelAllRuns() }
+    }
 
     /** Live progress for a running task (WS1.1), or null when idle. */
     fun progressFor(taskId: Long): Flow<SyncProgress?> = progressMonitor.progressFor(taskId)
