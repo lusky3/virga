@@ -11,7 +11,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -54,7 +54,7 @@ import app.lusk.virga.core.designsystem.theme.rememberReduceMotion
  * Compose it conditionally (`if (visible) VirgaBottomSheet(...) { ... }`); it animates
  * in on first composition and animates out before invoking [onDismiss].
  *
- * Accessibility: focus stays inside the sheet. Keyboard focus is moved into it on open and
+ * Accessibility: focus stays inside the sheet. Keyboard focus lands on the sheet when it opens and
  * cannot leave it ([FocusRequester.Cancel] on exit). TalkBack is kept in by hiding the screen
  * behind it: the caller applies [hiddenBehindSheet] to that content. Slide and fade are skipped
  * when the user turned animations off ([rememberReduceMotion]).
@@ -77,7 +77,8 @@ fun VirgaBottomSheet(
     val reduceMotion = rememberReduceMotion()
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        // Best effort: nothing focusable yet (or touch mode) is fine, the trap below still holds.
+        // Focus the sheet itself (not its first field, which would pop the keyboard). Best effort:
+        // touch mode may refuse, the exit trap below still holds.
         runCatching { focusRequester.requestFocus() }
     }
 
@@ -129,7 +130,7 @@ fun VirgaBottomSheet(
                         .imePadding()
                         .focusRequester(focusRequester)
                         .focusProperties { exit = { FocusRequester.Cancel } }
-                        .focusGroup()
+                        .focusable()
                         .semantics { isTraversalGroup = true },
                 ) {
                     DragHandle()
