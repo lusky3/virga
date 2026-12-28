@@ -127,7 +127,7 @@ fun SyncTasksScreen(
                     anyRunActive = state.anyRunActive,
                     onConflicts = onOpenConflicts,
                     onHistory = onOpenHistory,
-                    onSyncAll = if (state.anyRunActive) viewModel::cancelAllRuns else viewModel::syncAllEnabled,
+                    onSyncAll = { if (state.anyRunActive) viewModel.cancelAllRuns() else viewModel.syncAllEnabled() },
                 )
             }
         },
