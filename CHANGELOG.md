@@ -14,6 +14,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - One-way conflict notices can now be dismissed, and resolving conflicts (including in bulk) never moves or deletes files for one-way notices.
 - Tapping Save in the task editor now highlights missing or invalid fields and expands the Advanced section when an advanced field has an error.
 - Open-source licenses on the About screen now display on top of the page instead of behind it.
+- A backup that fails before copying anything (server unreachable, sign-in
+  rejected, missing remote or source folder) is now reported as failed and retried
+  where it makes sense, instead of showing "Sync complete" with 0 files. A run
+  that finished with errors no longer clears a remote's "sign in again" flag, and
+  a sign-in error during such a run sets it.
 
 ## [0.3.1] - 2026-06-27
 
