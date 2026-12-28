@@ -102,38 +102,41 @@ internal class DaemonOAuthFlow(
         if (!acceptStart(request)) return
         val runId = ++latestRunId
         transient.update { it.copy(oauthInProgress = true, message = null) }
-        scope.launch {
-            try {
-                val terminal = runOAuthBlock(request, this)
-                when (terminal) {
-                    is DaemonOAuthOrchestrator.State.Complete ->
-                        handleComplete(terminal.remoteName, request.isReauth, addSessionId, runId)
-                    is DaemonOAuthOrchestrator.State.Failed,
-                    DaemonOAuthOrchestrator.State.TimedOut,
-                    DaemonOAuthOrchestrator.State.Cancelled,
-                    -> handleNonComplete(terminal, request, runId)
-                    else -> Unit
+        scope.launch { executeRun(request, addSessionId, runId, this) }
+    }
+
+    private suspend fun executeRun(
+        request: DaemonOAuthStartRequest,
+        addSessionId: Long,
+        runId: Long,
+        runScope: CoroutineScope,
+    ) {
+        try {
+            val terminal = runOAuthBlock(request, runScope)
+            if (terminal is DaemonOAuthOrchestrator.State.Complete) {
+                handleComplete(terminal.remoteName, request.isReauth, addSessionId, runId)
+            } else {
+                handleNonComplete(terminal, request, runId)
+            }
+        } catch (e: Throwable) {
+            if (request.isReauth) onReauthComplete(request.name.trim(), false)
+            if (e is CancellationException) throw e
+            if (runId == latestRunId) {
+                transient.update { it.copy(oauthInProgress = false, message = e.toUserMessage()) }
+            }
+        } finally {
+            if (runId == latestRunId) {
+                transient.update {
+                    it.copy(
+                        oauthInProgress = false,
+                        daemonOAuthTokenPrompt = null,
+                        daemonOAuthFieldPrompt = null,
+                        addDraft = it.addDraft.copy(
+                            daemon = it.addDraft.daemon.copy(token = "", fieldAnswer = ""),
+                        ),
+                    )
                 }
-            } catch (e: Throwable) {
-                if (request.isReauth) onReauthComplete(request.name.trim(), false)
-                if (e is CancellationException) throw e
-                if (runId == latestRunId) {
-                    transient.update { it.copy(oauthInProgress = false, message = e.toUserMessage()) }
-                }
-            } finally {
-                if (runId == latestRunId) {
-                    transient.update {
-                        it.copy(
-                            oauthInProgress = false,
-                            daemonOAuthTokenPrompt = null,
-                            daemonOAuthFieldPrompt = null,
-                            addDraft = it.addDraft.copy(
-                                daemon = it.addDraft.daemon.copy(token = "", fieldAnswer = ""),
-                            ),
-                        )
-                    }
-                    orchestrator = null
-                }
+                orchestrator = null
             }
         }
     }
@@ -221,7 +224,7 @@ internal class DaemonOAuthFlow(
             onReauthComplete(remoteName, true)
         } else {
             pendingRemoteResult.created(remoteName)
-            onAccountAdded(remoteName, addSessionId)
+            if (runId == latestRunId) onAccountAdded(remoteName, addSessionId)
         }
         val msg = when {
             isReauth -> strings.reauthSuccess(remoteName)

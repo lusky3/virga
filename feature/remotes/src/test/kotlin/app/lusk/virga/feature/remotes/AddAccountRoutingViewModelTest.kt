@@ -607,11 +607,14 @@ class AddAccountRoutingViewModelTest {
             val orchA: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) { every { state } returns statesA }
             val orchB: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) { every { state } returns statesB }
             var calls = 0
+            var refreshCalls = 0
             coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
                 firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
             }
             coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
-            coEvery { repository.refresh() } coAnswers { refreshGate.await() }
+            coEvery { repository.refresh() } coAnswers {
+                if (refreshCalls++ == 0) Result.success(Unit) else refreshGate.await()
+            }
             val vm = createViewModel(fdroidBlankConfig())
             vm.daemonOAuthOrchestratorFactory = { if (calls++ == 0) orchA else orchB }
             val collector = backgroundScope.launch { vm.uiState.collect {} }

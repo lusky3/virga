@@ -89,19 +89,10 @@ internal class SystemOAuthFlow(
             )
             return
         }
-        // BYO-Google-with-secret: route to daemon flow so the app redirect scheme is not needed.
         val byoSecret = if (override != null) oauthKeyStore.clientSecret(provider.id) else null
         if (shouldUseDaemonForByoGoogle(provider.id, override, byoSecret)) {
-            onDaemonOAuth(
-                DaemonOAuthStartRequest(
-                    type = provider.type,
-                    name = remoteName,
-                    clientId = override,
-                    clientSecret = byoSecret,
-                    isReauth = isReauth,
-                    addSessionId = addSessionId,
-                ),
-            )
+            val req = DaemonOAuthStartRequest(provider.type, remoteName, override, byoSecret, isReauth)
+            onDaemonOAuth(req.copy(addSessionId = addSessionId))
             return
         }
         // Resolve the redirect URI (recomputed for a BYO Google client) and reject the
