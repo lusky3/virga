@@ -160,7 +160,7 @@ class SyncScheduler @Inject constructor(
     suspend fun settleAfterRun(taskId: Long) {
         val task = taskRepository.getTask(taskId) ?: return
         val stillPeriodic = task.scheduleDaysMask == 0 && task.intervalMinutes != null
-        if (!task.enabled || stillPeriodic) return
+        if (!task.enabled || stillPeriodic) return // disabled tasks were already cancelled
         workManager.getWorkInfosForUniqueWork(uniqueName(taskId)).get()
             .filter { it.periodicityInfo != null && !it.state.isFinished }
             .forEach { workManager.cancelWorkById(it.id) }
@@ -179,15 +179,13 @@ class SyncScheduler @Inject constructor(
         // UPDATE keeps the existing enqueue time, so a new request with no delay would be
         // due at once if the old one was still waiting out a delay. Carry that delay over:
         // re-registering must never bring a run forward.
-        val keptDelayMs = if (afterCancel) 0L else existingPeriodicDelayMs(task.id)
+        val startDelayMs = if (afterCancel) TimeUnit.MINUTES.toMillis(effectiveMinutes.toLong())
+        else existingPeriodicDelayMs(task.id)
         val request = PeriodicWorkRequestBuilder<SyncWorker>(
             effectiveMinutes.toLong(), TimeUnit.MINUTES,
         )
             .addTag(taskTag(task.id))
-            .apply {
-                if (afterCancel) setInitialDelay(effectiveMinutes.toLong(), TimeUnit.MINUTES)
-                else if (keptDelayMs > 0) setInitialDelay(keptDelayMs, TimeUnit.MILLISECONDS)
-            }
+            .setInitialDelay(startDelayMs, TimeUnit.MILLISECONDS)
             .setConstraints(task.toConstraints())
             .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to task.id))
             .setBackoffCriteria(policy, task.backoffSeconds, TimeUnit.SECONDS)
@@ -202,8 +200,7 @@ class SyncScheduler @Inject constructor(
     }
 
     private fun existingPeriodicDelayMs(taskId: Long): Long =
-        runCatching { workManager.getWorkInfosForUniqueWork(uniqueName(taskId)).get() }
-            .getOrDefault(emptyList())
+        workManager.getWorkInfosForUniqueWork(uniqueName(taskId)).get()
             .filter { it.periodicityInfo != null && !it.state.isFinished }
             .maxOfOrNull { it.initialDelayMillis } ?: 0L
 
@@ -229,8 +226,7 @@ class SyncScheduler @Inject constructor(
         val constraints = task.toConstraints()
         // The key includes the settings baked into the request, so editing them (not
         // just the time) replaces the queued occurrence rather than keeping a stale one.
-        val signature = "${task.wifiOnly}-${task.requiresCharging}-${calPolicy.ordinal}-${task.backoffSeconds}" +
-            "-${task.scheduleDaysMask}-${task.scheduleTimes.hashCode()}-${task.scheduleHour}-${task.scheduleMinute}"
+        val signature = task.calendarSignature(calPolicy)
         val key = "$nextMs-$signature"
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setInitialDelay(nextMs - now, TimeUnit.MILLISECONDS)
@@ -330,6 +326,11 @@ class SyncScheduler @Inject constructor(
             schedule(task)
         }
     }
+
+    /** Everything baked into a calendar request, so an edit to any of it changes the key. */
+    private fun SyncTask.calendarSignature(policy: BackoffPolicy): String =
+        "$wifiOnly-$requiresCharging-${policy.ordinal}-$backoffSeconds-$scheduleDaysMask-" +
+            "${scheduleTimes.hashCode()}-$scheduleHour-$scheduleMinute"
 
     private fun SyncTask.toConstraints(): Constraints = Constraints.Builder()
         .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)

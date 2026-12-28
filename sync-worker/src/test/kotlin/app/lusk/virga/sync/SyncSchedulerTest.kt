@@ -684,6 +684,20 @@ class SyncSchedulerTest {
     }
 
     @Test
+    fun settleAfterRun_taskStillOnItsInterval_keepsThePeriodicWork() {
+        blockWorkers = true
+        val task = task(id = 119, intervalMinutes = 30)
+        runBlocking { scheduler.schedule(task) }
+        val running = allSyncWork().single()
+        startAndAwaitRunning(running.id)
+        stubTask(task)
+
+        runBlocking { scheduler.settleAfterRun(119) }
+
+        assertThat(workManager.getWorkInfoById(running.id).get()!!.state).isEqualTo(WorkInfo.State.RUNNING)
+    }
+
+    @Test
     fun runStartedByTheOldVersion_isFoundAndCancelled() {
         blockWorkers = true
         val legacy = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>().build()

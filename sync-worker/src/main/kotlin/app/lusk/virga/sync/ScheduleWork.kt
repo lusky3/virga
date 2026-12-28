@@ -54,7 +54,7 @@ internal fun occurrenceSignature(occurrenceKey: String): String = occurrenceKey.
 internal fun WorkManager.cancelStaleOccurrences(
     taskId: Long,
     keepKey: String?,
-    keepDueSignature: String? = null,
+    keepDueSignature: String = "",
     nowMs: Long = 0L,
     keepRetrying: Boolean = true,
 ) {
@@ -63,13 +63,14 @@ internal fun WorkManager.cancelStaleOccurrences(
         .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         .filter { !keepRetrying || it.runAttemptCount == 0 }
         .filter { keep == null || keep !in it.tags }
-        .filterNot { keepDueSignature != null && it.isDueWaitingWith(keepDueSignature, nowMs) }
+        .filterNot { it.isDueWaitingWith(keepDueSignature, nowMs) }
         .forEach { cancelWorkById(it.id) }
 }
 
+/** True if this is an occurrence already due at [nowMs] whose settings signature is [signature]. */
 private fun WorkInfo.isDueWaitingWith(signature: String, nowMs: Long): Boolean {
-    val key = tags.firstOrNull { it.startsWith(OCCURRENCE_PREFIX) }?.removePrefix(OCCURRENCE_PREFIX) ?: return false
-    val due = occurrenceDueMs(key) ?: return false
+    val key = tags.firstOrNull { it.startsWith(OCCURRENCE_PREFIX) }.orEmpty().removePrefix(OCCURRENCE_PREFIX)
+    val due = occurrenceDueMs(key) ?: Long.MAX_VALUE
     return due <= nowMs && occurrenceSignature(key) == signature
 }
 
