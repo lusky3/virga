@@ -101,6 +101,8 @@ class SyncWorkerTest {
         inFlightOverride: Boolean? = null,
         manual: Boolean = false,
         runAttemptCount: Int = 0,
+        allFilesAccess: Boolean = true,
+        mirrorProblem: String? = null,
     ): SyncWorker =
         TestListenableWorkerBuilder<SyncWorker>(context)
             .setInputData(
@@ -117,20 +119,18 @@ class SyncWorkerTest {
                     workerClassName: String,
                     workerParameters: WorkerParameters,
                 ): ListenableWorker =
-                    if (inFlightOverride == null) {
-                        SyncWorker(
-                            appContext, workerParameters, executor, engine, taskRepository,
-                            historyRepository, conflictRepository, statsRepository, staging, scheduler,
-                            remoteRepository, preferencesRepository, checkUseCase, sourceHealthCheck,
-                        )
-                    } else {
-                        object : SyncWorker(
-                            appContext, workerParameters, executor, engine, taskRepository,
-                            historyRepository, conflictRepository, statsRepository, staging, scheduler,
-                            remoteRepository, preferencesRepository, checkUseCase, sourceHealthCheck,
-                        ) {
-                            override fun anotherRunInFlight(taskId: Long): Boolean = inFlightOverride
-                        }
+                    object : SyncWorker(
+                        appContext, workerParameters, executor, engine, taskRepository,
+                        historyRepository, conflictRepository, statsRepository, staging, scheduler,
+                        remoteRepository, preferencesRepository, checkUseCase, sourceHealthCheck,
+                    ) {
+                        override fun anotherRunInFlight(taskId: Long): Boolean =
+                            inFlightOverride ?: super.anotherRunInFlight(taskId)
+
+                        override fun allFilesAccessGranted(): Boolean = allFilesAccess
+
+                        override suspend fun mirrorProblem(task: SyncTask, localPath: String): String? =
+                            mirrorProblem
                     }
             })
             .build()
@@ -1031,6 +1031,229 @@ class SyncWorkerTest {
         scheduleHour = 3,
         scheduleMinute = 0,
     )
+
+    private fun realPathTask(
+        direction: SyncDirection = SyncDirection.UPLOAD,
+        mirror: Boolean = false,
+        move: Boolean = false,
+        maxDelete: Int? = null,
+    ) = SyncTask(
+        id = TASK_ID,
+        name = "test",
+        sourcePath = "/sdcard/DCIM",
+        remoteName = "gdrive",
+        remotePath = "/Backup",
+        direction = direction,
+        intervalMinutes = null,
+        deleteExtraneous = mirror,
+        deleteSource = move,
+        maxDelete = maxDelete,
+    )
+
+    private fun stubRealPath(task: SyncTask) {
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } returns
+            LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 1)) }
+    }
+
+    @Test
+    fun lostSafPermission_mirror_failsBeforeRunningRclone() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD).copy(deleteExtraneous = true)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        val staged = LocalStaging.StagedSource(
+            localPath = "/cache/saf-stage/abc-$RUN_ID", isStaged = true, treeUriString = "content://tree",
+            cacheDir = java.io.File("/cache/saf-stage/abc-$RUN_ID"), sourceReadable = false,
+        )
+        coEvery { staging.prepare(any(), any(), any()) } returns staged
+
+        val result = buildWorker().doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.failure())
+        coVerify(exactly = 0) { executor.run(any(), any(), any(), any(), any()) }
+        coVerify { staging.cleanup(staged) }
+    }
+
+    @Test
+    fun partialStage_mirror_failsBeforeRunningRclone() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD).copy(deleteExtraneous = true)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        val staged = LocalStaging.StagedSource(
+            localPath = "/cache/saf-stage/abc-$RUN_ID", isStaged = true, treeUriString = "content://tree",
+            cacheDir = java.io.File("/cache/saf-stage/abc-$RUN_ID"), stagedFileCount = 2, fullyStaged = false,
+            stageFailures = listOf(LocalStaging.StageFailure("a.jpg", "read failed")),
+        )
+        coEvery { staging.prepare(any(), any(), any()) } returns staged
+
+        val result = buildWorker().doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.failure())
+        coVerify(exactly = 0) { executor.run(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun partialStage_copy_runsAndCountsStagingFailuresAsErrors() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        val staged = LocalStaging.StagedSource(
+            localPath = "/cache/saf-stage/abc-$RUN_ID", isStaged = true, treeUriString = "content://tree",
+            cacheDir = java.io.File("/cache/saf-stage/abc-$RUN_ID"), stagedFileCount = 2, fullyStaged = false,
+            stageFailures = listOf(LocalStaging.StageFailure("DCIM/big.mov", "read stalled")),
+            stageErrorCount = 1,
+        )
+        coEvery { staging.prepare(any(), any(), any()) } returns staged
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 2)) }
+
+        val result = buildWorker().doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+        val failed = slot<String>()
+        coVerify {
+            historyRepository.finishRun(
+                RUN_ID, SyncStatus.SUCCESS, 2, any(), 1, any(), any(), capture(failed), any(), any(), any(), any(),
+            )
+        }
+        assertThat(failed.captured).contains("DCIM/big.mov")
+    }
+
+    @Test
+    fun nothingStaged_failsEvenForCopy() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        val staged = LocalStaging.StagedSource(
+            localPath = "/cache/saf-stage/abc-$RUN_ID", isStaged = true, treeUriString = "content://tree",
+            cacheDir = java.io.File("/cache/saf-stage/abc-$RUN_ID"), stagedFileCount = 0, fullyStaged = false,
+            stageFailures = listOf(LocalStaging.StageFailure("a.jpg", "read failed")), stageErrorCount = 1,
+        )
+        coEvery { staging.prepare(any(), any(), any()) } returns staged
+
+        val result = buildWorker().doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.failure())
+        coVerify(exactly = 0) { executor.run(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun cancelDuringStaging_recordsCancelledAndCleansUp() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } throws CancellationException("cancelled")
+
+        runCatching { buildWorker().doWork() }
+
+        coVerify { historyRepository.finishRun(RUN_ID, SyncStatus.CANCELLED, any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify { staging.cleanupRun(RUN_ID) }
+    }
+
+    @Test
+    fun crashDuringStaging_recordsFailedAndCleansUp() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } throws IllegalStateException("boom")
+
+        val result = buildWorker().doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.failure())
+        coVerify { historyRepository.finishRun(RUN_ID, SyncStatus.FAILED, any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify { staging.cleanupRun(RUN_ID) }
+    }
+
+    @Test
+    fun moveAndMirrorBoth_set_moveWinsAndMirrorIsOff() = runBlocking {
+        val task = realPathTask(mirror = true, move = true)
+        stubRealPath(task)
+
+        buildWorker().doWork()
+
+        coVerify { executor.run(any(), any(), false, true, any()) }
+    }
+
+    @Test
+    fun mirrorOnly_threadsAllowDeletes_andAppliesDefaultDeleteLimit() = runBlocking {
+        val task = realPathTask(mirror = true)
+        stubRealPath(task)
+        val ran = slot<SyncTask>()
+        coEvery { executor.run(capture(ran), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 1)) }
+
+        buildWorker().doWork()
+
+        coVerify { executor.run(any(), any(), true, false, any()) }
+        assertThat(ran.captured.maxDelete).isEqualTo(DEFAULT_MAX_DELETE)
+    }
+
+    @Test
+    fun mirror_keepsExplicitDeleteLimit() = runBlocking {
+        val task = realPathTask(mirror = true, maxDelete = 7)
+        stubRealPath(task)
+        val ran = slot<SyncTask>()
+        coEvery { executor.run(capture(ran), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 1)) }
+
+        buildWorker().doWork()
+
+        assertThat(ran.captured.maxDelete).isEqualTo(7)
+    }
+
+    @Test
+    fun copyOnly_threadsNoDeletes_andNoLimit() = runBlocking {
+        val task = realPathTask()
+        stubRealPath(task)
+
+        buildWorker().doWork()
+
+        coVerify { executor.run(any(), any(), false, false, any()) }
+    }
+
+    @Test
+    fun mirror_emptyOrUnreadableSource_failsBeforeRunningRclone() = runBlocking {
+        val task = realPathTask(mirror = true)
+        stubRealPath(task)
+
+        val result = buildWorker(mirrorProblem = "The source folder is empty").doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.failure())
+        coVerify(exactly = 0) { executor.run(any(), any(), any(), any(), any()) }
+        coVerify { historyRepository.finishRun(RUN_ID, SyncStatus.FAILED, any(), any(), any(), eq("The source folder is empty"), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun mirrorOrMove_realPathWithoutAllFilesAccess_failsBeforeRunningRclone() = runBlocking {
+        for (task in listOf(realPathTask(mirror = true), realPathTask(move = true))) {
+            stubRealPath(task)
+            val result = buildWorker(allFilesAccess = false).doWork()
+            assertThat(result).isEqualTo(ListenableWorker.Result.failure())
+        }
+        coVerify(exactly = 0) { executor.run(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun copy_realPathWithoutAllFilesAccess_stillRuns() = runBlocking {
+        val task = realPathTask()
+        stubRealPath(task)
+
+        val result = buildWorker(allFilesAccess = false).doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+    }
+
+    @Test
+    fun mirror_stoppedByDeleteLimit_reportsLimitAndSetting() = runBlocking {
+        val task = realPathTask(mirror = true, maxDelete = 3)
+        stubRealPath(task)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { throw VirgaError.Rclone(message = "failed to delete 7 files") }
+
+        buildWorker().doWork()
+
+        val msg = slot<String>()
+        coVerify { historyRepository.finishRun(RUN_ID, SyncStatus.FAILED, any(), any(), any(), capture(msg), any(), any(), any(), any(), any(), any()) }
+        assertThat(msg.captured).contains("limit of 3")
+        assertThat(msg.captured).contains("Max deletes before abort")
+        assertThat(msg.captured).contains("may already have been deleted")
+    }
 
     private fun task(direction: SyncDirection) = SyncTask(
         id = TASK_ID,
