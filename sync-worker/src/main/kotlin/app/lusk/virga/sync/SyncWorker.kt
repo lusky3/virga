@@ -200,24 +200,24 @@ open class SyncWorker @AssistedInject constructor(
         // and downloads pass straight through (probe() short-circuits to OK).
         failure = sampleReadFailure(task, log)
 
-          // Only stage when the preflight passed: a failed probe must not trigger the
-          // doomed staging copy.
-          if (failure == null) {
+        // Only stage when the preflight passed: a failed probe must not trigger the
+        // doomed staging copy.
+        if (failure == null) {
             staged = staging.prepare(task.sourcePath, task.direction, runId)
             if (staged.isStaged) effectiveTask = task.copy(sourcePath = staged.localPath)
             stagingTimeoutWarning(staged.readTimeouts)?.let { log.line(it) }
             // Keep the unstaged file names even if the daemon fails to start next.
             failedFiles = mergeStagingFailures(failedFiles, staged.stageFailures)
-          }
-          // Skip the whole sync body when the preflight already failed: the failure
-          // is recorded by the epilogue below. Guarding here (rather than staging the
-          // copy + leasing the daemon for a doomed run) is the point of the preflight.
-          if (failure == null) {
+        }
+        // Skip the whole sync body when the preflight already failed: the failure
+        // is recorded by the epilogue below. Guarding here (rather than staging the
+        // copy + leasing the daemon for a doomed run) is the point of the preflight.
+        if (failure == null) {
             // Lease the shared daemon for the lifetime of this sync (released in finally).
             engine.acquireDaemon()
             leased = true
-            failure = stagedSourceFailure(task, staged, allowDeletes)
-                ?: realPathGuardFailure(task, staged, effectiveTask, allowDeletes, allowMove)
+            val stagedProblem = stagedSourceFailure(task, staged, allowDeletes)
+            failure = stagedProblem ?: realPathGuardFailure(task, staged, effectiveTask, allowDeletes, allowMove)
             if (failure == null) {
                 // B7: pre-sync conflict detection for one-way tasks (DETECTION-ONLY).
                 // Runs a check before the actual sync and records advisory conflicts so
@@ -261,7 +261,7 @@ open class SyncWorker @AssistedInject constructor(
                         }
                     }
                 }
-          }
+        }
             // Capture per-file failures while the daemon lease is still held. Only
             // attempted on a partial-success run (errorCount > 0, no fatal failure):
             // a fatal abort has no meaningful per-file list. Cap at FAILED_FILES_CAP
