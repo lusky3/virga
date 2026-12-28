@@ -144,7 +144,10 @@ internal fun JsonObjectBuilder.putConfig(config: RcloneRunConfig) {
         // WS3.1 Tier-2 options
         if (config.checksum) put("CheckSum", true)
         if (!config.backupDir.isNullOrBlank()) put("BackupDir", config.backupDir)
-        config.maxDelete?.let { put("MaxDelete", it) }
+        // MaxDelete is a file count for one-way runs. For bisync rclone 1.76 reads the
+        // same key as a percentage and rejects anything above 100, so it is never sent
+        // for a two-way run (see the extraConfig loop below too).
+        if (config !is BisyncOptions) config.maxDelete?.let { put("MaxDelete", it) }
         // B6: data cap — stop before exceeding the cap (CAUTIOUS mode).
         if (!config.maxTransfer.isNullOrBlank()) {
             put("MaxTransfer", config.maxTransfer)
@@ -160,6 +163,7 @@ internal fun JsonObjectBuilder.putConfig(config: RcloneRunConfig) {
         // extraConfig entry (e.g. "CheckSum=false") intentionally overrides the
         // matching typed toggle above — the raw box is the power-user escape hatch.
         config.extraConfig.forEach { (key, value) ->
+            if (config is BisyncOptions && key == "MaxDelete") return@forEach
             when (value) {
                 is Boolean -> put(key, JsonPrimitive(value))
                 is Number -> put(key, JsonPrimitive(value))

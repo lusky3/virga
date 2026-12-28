@@ -6,7 +6,7 @@ storage to cloud providers via rclone.
 ## Getting set up
 
 1. Install JDK 21 and the Android SDK (platform 36, build-tools 36). NDK
-   `27.2.12479018` and Go 1.25+ are only needed to build the rclone binaries.
+   `27.2.12479018` and Go 1.27.5+ are only needed to build the rclone binaries.
 2. Build: `./gradlew assembleFossDebug`. The `:rclone-build` module
    cross-compiles `librclone.so` on demand when it's absent and skips when the
    binaries already exist.
