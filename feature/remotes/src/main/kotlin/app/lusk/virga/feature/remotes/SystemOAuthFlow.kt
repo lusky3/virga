@@ -82,9 +82,7 @@ internal class SystemOAuthFlow(
         isReauth: Boolean = false,
     ) {
         val addSessionId = currentAddSessionId()
-        // UI-M2 belt-and-suspenders: a blank remote name would make this round-trip
-        // dead-end at the post-sign-in `pending.remoteName.isBlank()` check with a
-        // misleading "state mismatch" message. Bail before launching the browser.
+        // A blank name would dead-end after sign-in with a misleading "state mismatch".
         if (remoteName.isBlank()) {
             failStart(remoteName, isReauth, context.getString(R.string.remotes_msg_enter_name_first))
             return
@@ -116,8 +114,7 @@ internal class SystemOAuthFlow(
         }
         val pending = OAuthTokenExchanger.PendingAuth(
             provider = provider,
-            // Opaque CSRF nonce from the same explicit-SecureRandom generator as the
-            // PKCE verifier (consistency; UUID.randomUUID is also secure but implicit).
+            // Opaque CSRF nonce from the same SecureRandom generator as the verifier.
             state = Pkce.newVerifier(),
             verifier = Pkce.newVerifier(),
             clientId = clientId,
