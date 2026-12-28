@@ -52,15 +52,14 @@ internal fun AddRemoteDialog(
 ) {
     LaunchedEffect(Unit) { callbacks.onEnsureProviders() }
 
-    var localDraft by remember { mutableStateOf(state.draft) }
-    val draft = if (callbacks.onUpdateDraft != null) state.draft else localDraft
-    val updateDraft: ((AddRemoteDraft) -> AddRemoteDraft) -> Unit =
-        callbacks.onUpdateDraft ?: { transform -> localDraft = transform(localDraft) }
-
-    var localEditDraft by remember { mutableStateOf(state.editDraft) }
-    val editDraft = if (callbacks.onUpdateEditDraft != null) state.editDraft else localEditDraft
-    val updateEditDraft: ((EditRemoteDraft) -> EditRemoteDraft) -> Unit =
-        callbacks.onUpdateEditDraft ?: { transform -> localEditDraft = transform(localEditDraft) }
+    val (draft, updateDraft) = rememberSyncedDraft(
+        upstream = state.draft,
+        onUpdateUpstream = callbacks.onUpdateDraft,
+    )
+    val (editDraft, updateEditDraft) = rememberSyncedDraft(
+        upstream = state.editDraft,
+        onUpdateUpstream = callbacks.onUpdateEditDraft,
+    )
 
     val resolvedState = state.copy(draft = draft, editDraft = editDraft)
     val resolvedCallbacks = callbacks.copy(
@@ -89,6 +88,33 @@ internal fun AddRemoteDialog(
             )
         }
     }
+}
+
+/**
+ * Mirrors an upstream ViewModel draft in synchronous Compose snapshot state so
+ * text fields never recompose with a stale value while `StateFlow.combine` is
+ * dispatching (which resets `CoreTextField`'s edit buffer and can clear typed
+ * text on focus change). External upstream updates sync immediately, and when
+ * [onUpdateUpstream] is null this behaves as plain local state.
+ */
+@Composable
+private fun <T> rememberSyncedDraft(
+    upstream: T,
+    onUpdateUpstream: (((T) -> T) -> Unit)?,
+): Pair<T, ((T) -> T) -> Unit> {
+    var local by remember { mutableStateOf(upstream) }
+    var lastUpstream by remember { mutableStateOf(upstream) }
+    if (onUpdateUpstream != null && upstream != lastUpstream) {
+        lastUpstream = upstream
+        local = upstream
+    }
+    val update: ((T) -> T) -> Unit = remember(onUpdateUpstream) {
+        { transform ->
+            local = transform(local)
+            onUpdateUpstream?.invoke(transform)
+        }
+    }
+    return local to update
 }
 
 @Composable

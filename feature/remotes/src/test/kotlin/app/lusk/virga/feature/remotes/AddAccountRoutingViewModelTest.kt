@@ -936,4 +936,158 @@ class AddAccountRoutingViewModelTest {
             assertThat(vm.uiState.value.addedRemoteName).isNull()
             collector.cancel()
         }
+
+    @Test
+    fun `cancelled daemon run finally does not clear oauthInProgress owned by newer system OAuth`() =
+        runTest(mainDispatcher.dispatcher) {
+            val refreshGate = CompletableDeferred<Result<Unit>>()
+            val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(
+                DaemonOAuthOrchestrator.State.Complete("daemon-drive"),
+            )
+            val orchestrator: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) {
+                every { state } returns states
+            }
+            var refreshCalls = 0
+            coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+                firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            }
+            coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
+            coEvery { repository.refresh() } coAnswers {
+                if (refreshCalls++ == 0) Result.success(Unit) else refreshGate.await()
+            }
+            every { tokenExchanger.authorizeUrl(any()) } returns "https://accounts.example/auth"
+            val vm = createViewModel(builtInConfig())
+            vm.daemonOAuthOrchestratorFactory = { orchestrator }
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // Daemon run commits and suspends inside NonCancellable refresh().
+            vm.startDaemonOAuth(type = "box", name = "daemon-box")
+            runCurrent()
+
+            // User cancels and starts a SystemOAuthFlow while daemon run is still unwinding.
+            vm.cancelOAuth()
+            vm.startOAuth(OAuthProviders.GoogleDrive, "sys-drive")
+            runCurrent()
+            assertThat(vm.uiState.value.oauthInProgress).isTrue()
+
+            // Daemon run finishes refresh() and hits finally -> must NOT clear system oauthInProgress.
+            refreshGate.complete(Result.success(Unit))
+            runCurrent()
+            assertThat(vm.uiState.value.oauthInProgress).isTrue()
+            collector.cancel()
+        }
+
+    @Test
+    fun `cancel during daemon post-commit handleComplete still finishes refresh and clears needsReauth`() =
+        runTest(mainDispatcher.dispatcher) {
+            val refreshGate = CompletableDeferred<Result<Unit>>()
+            val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(
+                DaemonOAuthOrchestrator.State.Complete("fdroid-drive"),
+            )
+            val orchestrator: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) {
+                every { state } returns states
+            }
+            var refreshCalls = 0
+            coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+                firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            }
+            coEvery { repository.refresh() } coAnswers {
+                if (refreshCalls++ == 0) Result.success(Unit) else refreshGate.await()
+            }
+            coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
+            remotesFlow.value = listOf(Remote("fdroid-drive", "drive", needsReauth = true))
+            val vm = createViewModel(fdroidBlankConfig())
+            vm.daemonOAuthOrchestratorFactory = { orchestrator }
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.reauthRemote("fdroid-drive")
+            runCurrent()
+
+            // Cancel while handleComplete is suspended in refresh() after commit.
+            vm.cancelOAuth()
+            refreshGate.complete(Result.success(Unit))
+            advanceUntilIdle()
+
+            coVerify { repository.setNeedsReauth("fdroid-drive", false) }
+            assertThat(vm.uiState.value.reauthInProgress).doesNotContain("fdroid-drive")
+            collector.cancel()
+        }
+
+    @Test
+    fun `unrelated redirect during in-flight system OAuth exchange does not cancel valid sign-in`() =
+        runTest(mainDispatcher.dispatcher) {
+            val exchangeGate = CompletableDeferred<Result<String>>()
+            every { tokenExchanger.authorizeUrl(any()) } returns "https://accounts.example/auth"
+            coEvery { tokenExchanger.exchange(any(), any()) } coAnswers { exchangeGate.await() }
+            coEvery { tokenExchanger.providerConfigExtras(any(), any()) } returns Result.success(emptyMap())
+            coEvery { repository.addRemote(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
+            val vm = createViewModel(builtInConfig())
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.openAddSheet()
+            vm.startOAuth(OAuthProviders.GoogleDrive, "valid-drive")
+            advanceUntilIdle()
+            val pendingSlot = slot<OAuthTokenExchanger.PendingAuth>()
+            verify { tokenExchanger.authorizeUrl(capture(pendingSlot)) }
+
+            // Valid redirect consumes pending auth and suspends in token exchange.
+            store.emit(OAuthResult.Success(state = pendingSlot.captured.state, code = "EXAMPLE_CODE"))
+            runCurrent()
+
+            // Spoofed/unrelated redirects (both Success and Error) arrive mid-exchange.
+            store.emit(OAuthResult.Success(state = "EXAMPLE_UNRELATED_STATE", code = "EXAMPLE_BAD"))
+            runCurrent()
+            store.emit(OAuthResult.Error(state = "EXAMPLE_UNRELATED_STATE", message = "access_denied"))
+            runCurrent()
+
+            // Valid exchange completes and adds the account intact.
+            exchangeGate.complete(Result.success("""{"access_token":"EXAMPLE_TK"}"""))
+            advanceUntilIdle()
+
+            assertThat(vm.uiState.value.addedRemoteName).isEqualTo("valid-drive")
+            assertThat(vm.uiState.value.addSheetOpen).isFalse()
+            collector.cancel()
+        }
+
+    @Test
+    fun `cancel after SystemOAuth addRemote commits still clears needsReauth for reauth`() =
+        runTest(mainDispatcher.dispatcher) {
+            val addGate = CompletableDeferred<Unit>()
+            every { tokenExchanger.authorizeUrl(any()) } returns "https://accounts.example/auth"
+            coEvery { tokenExchanger.exchange(any(), any()) } returns
+                Result.success("""{"access_token":"EXAMPLE_TK"}""")
+            coEvery { tokenExchanger.providerConfigExtras(any(), any()) } returns Result.success(emptyMap())
+            coEvery { repository.addRemote("reauth-drive", any(), any()) } coAnswers {
+                // Simulate createRemote committing and NonCancellable refresh completing despite cancel.
+                withContext(NonCancellable) {
+                    addGate.await()
+                    Result.success(Unit)
+                }
+            }
+            remotesFlow.value = listOf(Remote("reauth-drive", "drive", needsReauth = true))
+            val vm = createViewModel(builtInConfig())
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.reauthRemote("reauth-drive")
+            advanceUntilIdle()
+            val pendingSlot = slot<OAuthTokenExchanger.PendingAuth>()
+            verify { tokenExchanger.authorizeUrl(capture(pendingSlot)) }
+
+            store.emit(OAuthResult.Success(state = pendingSlot.captured.state, code = "EXAMPLE_CODE"))
+            runCurrent()
+
+            // Cancel arrives during post-commit refresh; committed reauth still clears needsReauth.
+            vm.cancelOAuth()
+            addGate.complete(Unit)
+            advanceUntilIdle()
+
+            coVerify { repository.setNeedsReauth("reauth-drive", false) }
+            assertThat(vm.uiState.value.reauthInProgress).doesNotContain("reauth-drive")
+            collector.cancel()
+        }
 }

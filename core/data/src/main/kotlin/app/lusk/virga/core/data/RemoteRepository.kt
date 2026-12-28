@@ -13,8 +13,10 @@ import app.lusk.virga.core.database.entity.RemoteEntity
 import app.lusk.virga.core.rclone.RcloneEngine
 import app.lusk.virga.core.rclone.config.RcloneConfigIni
 import app.lusk.virga.core.rclone.config.RcloneConfigManager
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -68,9 +70,14 @@ class RemoteRepository @Inject constructor(
         type: String,
         params: Map<String, String>,
         sensitiveKeys: Set<String> = emptySet(),
-    ): Result<Unit> =
-        runCatching { engine.createRemote(name, type, params, sensitiveKeys) }
-            .mapCatching { refresh().getOrThrow() }
+    ): Result<Unit> {
+        val created = runCatching { engine.createRemote(name, type, params, sensitiveKeys) }
+        if (created.isFailure) return created
+        // Once createRemote has persisted the remote, keep the cache refresh
+        // non-cancellable so cancellation cannot turn a committed write into a
+        // spurious failure or leave Room out of sync with rclone.conf.
+        return withContext(NonCancellable) { refresh() }
+    }
 
     /**
      * Creates a `crypt:` remote wrapping [baseRemoteSpec]. Delegates password

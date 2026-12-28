@@ -97,6 +97,8 @@ data class RemotesUiState(
 internal data class RemotesTransientState(
     val refreshing: Boolean = false,
     val oauthInProgress: Boolean = false,
+    /** Identifies which OAuth flow currently owns [oauthInProgress] ("system" or "daemon:<runId>"). */
+    val activeOAuthOwner: String? = null,
     val message: String? = null,
     /** Paste-token instructions from the daemon OAuth flow; null = no prompt. */
     val daemonOAuthTokenPrompt: String? = null,

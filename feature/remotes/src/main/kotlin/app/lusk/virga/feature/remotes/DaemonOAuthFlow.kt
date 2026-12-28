@@ -10,10 +10,12 @@ import app.lusk.virga.core.rclone.oauth.DaemonOAuthOrchestrator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Parameters for starting a daemon-mediated OAuth flow. */
 internal data class DaemonOAuthStartRequest(
@@ -110,7 +112,13 @@ internal class DaemonOAuthFlow(
         if (!acceptStart(request)) return
         val runId = ++latestRunId
         val ctx = RunContext(request, addSessionId, runId)
-        transient.update { it.copy(oauthInProgress = true, message = null) }
+        transient.update {
+            it.copy(
+                oauthInProgress = true,
+                activeOAuthOwner = daemonOwnerTag(runId),
+                message = null,
+            )
+        }
         activeJob = scope.launch { executeRun(ctx, this) }
     }
 
@@ -118,31 +126,23 @@ internal class DaemonOAuthFlow(
         ctx: RunContext,
         runScope: CoroutineScope,
     ) {
+        var committed = false
         try {
             val terminal = runOAuthBlock(ctx.request, runScope)
             if (terminal is DaemonOAuthOrchestrator.State.Complete) {
+                committed = true
                 handleComplete(terminal.remoteName, ctx)
             } else {
                 handleNonComplete(terminal, ctx)
             }
         } catch (e: Throwable) {
-            if (ctx.request.isReauth) onReauthComplete(ctx.request.name.trim(), false)
+            if (!committed && ctx.request.isReauth) onReauthComplete(ctx.request.name.trim(), false)
             if (e is CancellationException) throw e
-            if (ctx.runId == latestRunId) {
-                transient.update { it.copy(oauthInProgress = false, message = e.toUserMessage()) }
-            }
+            transient.finishDaemonOwnerWithMessage(ctx.runId, e.toUserMessage())
         } finally {
-            if (ctx.runId == latestRunId) {
-                transient.update {
-                    it.copy(
-                        oauthInProgress = false,
-                        daemonOAuthTokenPrompt = null,
-                        daemonOAuthFieldPrompt = null,
-                        addDraft = it.addDraft.copy(
-                            daemon = it.addDraft.daemon.copy(token = "", fieldAnswer = ""),
-                        ),
-                    )
-                }
+            val isLatest = ctx.runId == latestRunId
+            transient.clearDaemonRunState(ctx.runId, clearDaemonPrompts = isLatest)
+            if (isLatest) {
                 orchestrator = null
                 activeJob = null
             }
@@ -223,30 +223,26 @@ internal class DaemonOAuthFlow(
         remoteName: String,
         ctx: RunContext,
     ) {
-        val connResult = repository.testConnectivity(remoteName)
-        runCatching { repository.refresh() }
-        if (ctx.request.isReauth) {
-            runCatching { repository.setNeedsReauth(remoteName, false) }
-            onReauthComplete(remoteName, true)
-        } else {
-            pendingRemoteResult.created(remoteName)
-            if (ctx.runId == latestRunId) onAccountAdded(remoteName, ctx.addSessionId)
+        // The remote is already committed on disk when handleComplete runs: keep
+        // bounded cache refresh and reauth bookkeeping non-cancellable so Cancel
+        // cannot skip clearing needsReauth or lose the completion signal.
+        withContext(NonCancellable) {
+            runCatching { repository.refresh() }
+            if (ctx.request.isReauth) {
+                runCatching { repository.setNeedsReauth(remoteName, false) }
+                onReauthComplete(remoteName, true)
+            } else {
+                pendingRemoteResult.created(remoteName)
+                if (ctx.runId == latestRunId) onAccountAdded(remoteName, ctx.addSessionId)
+            }
         }
+        val connResult = repository.testConnectivity(remoteName)
         val msg = when {
             ctx.request.isReauth -> strings.reauthSuccess(remoteName)
             connResult.isFailure -> strings.connectivityWarning(remoteName)
             else -> strings.addedRemote(remoteName)
         }
-        if (ctx.runId == latestRunId) {
-            transient.update {
-                it.copy(
-                    oauthInProgress = false,
-                    daemonOAuthTokenPrompt = null,
-                    daemonOAuthFieldPrompt = null,
-                    message = msg,
-                )
-            }
-        }
+        transient.finishDaemonOwnerWithMessage(ctx.runId, msg, clearPrompts = ctx.runId == latestRunId)
     }
 
     private fun handleNonComplete(
@@ -262,16 +258,7 @@ internal class DaemonOAuthFlow(
             DaemonOAuthOrchestrator.State.TimedOut -> strings.oauthTimedOut()
             else -> null
         }
-        if (ctx.runId == latestRunId) {
-            transient.update {
-                it.copy(
-                    oauthInProgress = false,
-                    daemonOAuthTokenPrompt = null,
-                    daemonOAuthFieldPrompt = null,
-                    message = msg ?: it.message,
-                )
-            }
-        }
+        transient.finishDaemonOwnerWithMessage(ctx.runId, msg, clearPrompts = ctx.runId == latestRunId)
     }
 
     /**
@@ -302,5 +289,55 @@ internal class DaemonOAuthFlow(
         /** Daemon OAuth flow cap — generous because the paste-token flow has the
          *  user run `rclone authorize` on another machine and paste the result. */
         const val DAEMON_OAUTH_TIMEOUT_MS = 600_000L
+    }
+}
+
+private fun daemonOwnerTag(runId: Long): String = "daemon:$runId"
+
+private fun MutableStateFlow<RemotesTransientState>.finishDaemonOwnerWithMessage(
+    runId: Long,
+    message: String?,
+    clearPrompts: Boolean = false,
+) {
+    val owner = daemonOwnerTag(runId)
+    update { state ->
+        var next = state
+        if (next.activeOAuthOwner == owner) {
+            next = next.copy(
+                oauthInProgress = false,
+                activeOAuthOwner = null,
+                message = message ?: next.message,
+            )
+        }
+        if (clearPrompts) {
+            next = next.copy(
+                daemonOAuthTokenPrompt = null,
+                daemonOAuthFieldPrompt = null,
+            )
+        }
+        next
+    }
+}
+
+private fun MutableStateFlow<RemotesTransientState>.clearDaemonRunState(
+    runId: Long,
+    clearDaemonPrompts: Boolean,
+) {
+    val owner = daemonOwnerTag(runId)
+    update { state ->
+        var next = state
+        if (next.activeOAuthOwner == owner) {
+            next = next.copy(oauthInProgress = false, activeOAuthOwner = null)
+        }
+        if (clearDaemonPrompts) {
+            next = next.copy(
+                daemonOAuthTokenPrompt = null,
+                daemonOAuthFieldPrompt = null,
+                addDraft = next.addDraft.copy(
+                    daemon = next.addDraft.daemon.copy(token = "", fieldAnswer = ""),
+                ),
+            )
+        }
+        next
     }
 }
