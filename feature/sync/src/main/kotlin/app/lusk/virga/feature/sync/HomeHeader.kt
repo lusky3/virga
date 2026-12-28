@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.lusk.virga.core.common.util.formatFileSize
-import app.lusk.virga.core.designsystem.theme.LocalVirgaColors
 import app.lusk.virga.core.designsystem.theme.VirgaGradients
 import app.lusk.virga.core.designsystem.theme.VirgaSpacing
 import app.lusk.virga.core.designsystem.theme.rememberReduceMotion
@@ -119,7 +118,7 @@ private fun StatusHero(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RunningHeroContent(reduceMotion: Boolean) {
-    val running = LocalVirgaColors.current.running
+    val running = VirgaGradients.onHero
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
@@ -154,7 +153,7 @@ private fun RunningHeroContent(reduceMotion: Boolean) {
 
 @Composable
 private fun NeedsAttentionHeroContent(count: Int) {
-    val warning = LocalVirgaColors.current.warning
+    val warning = VirgaGradients.onHero
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             imageVector = Icons.Filled.WarningAmber,
@@ -173,7 +172,7 @@ private fun NeedsAttentionHeroContent(count: Int) {
 
 @Composable
 private fun UpToDateHeroContent(lastBackupEpochMs: Long?) {
-    val success = LocalVirgaColors.current.success
+    val success = VirgaGradients.onHero
     val relativeTime = remember(lastBackupEpochMs) {
         lastBackupEpochMs?.let {
             DateUtils.getRelativeTimeSpanString(

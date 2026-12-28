@@ -27,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +51,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lusk.virga.R
+import app.lusk.virga.core.designsystem.component.ToggleRow
 import app.lusk.virga.core.designsystem.theme.VirgaMotion
 import app.lusk.virga.core.designsystem.theme.VirgaSpacing
 import app.lusk.virga.core.designsystem.theme.rememberReduceMotion
@@ -309,18 +309,12 @@ private fun CrashConsentPage(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = VirgaSpacing.md),
         )
-        Row(
-            Modifier.fillMaxWidth().padding(top = VirgaSpacing.lg),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                stringResource(R.string.onboarding_crash_toggle_label),
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.weight(1f),
-            )
-            Switch(checked = enabled, onCheckedChange = onToggle)
-        }
+        ToggleRow(
+            label = stringResource(R.string.onboarding_crash_toggle_label),
+            checked = enabled,
+            onChange = onToggle,
+            modifier = Modifier.padding(top = VirgaSpacing.lg),
+        )
     }
 }
 

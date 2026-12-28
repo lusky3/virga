@@ -119,12 +119,16 @@ internal fun TimeStepperRow(
     Row(verticalAlignment = Alignment.CenterVertically) {
         ScheduleStepper(
             value = "%02d".format(hour),
+            decrementLabel = stringResource(R.string.sync_schedule_decrement_hour),
+            incrementLabel = stringResource(R.string.sync_schedule_increment_hour),
             onDecrement = { onTimeChange((hour + 23) % 24, minute) },
             onIncrement = { onTimeChange((hour + 1) % 24, minute) },
         )
         Text(":", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = VirgaSpacing.xs))
         ScheduleStepper(
             value = "%02d".format(minute),
+            decrementLabel = stringResource(R.string.sync_schedule_decrement_minute),
+            incrementLabel = stringResource(R.string.sync_schedule_increment_minute),
             onDecrement = { onTimeChange(hour, (minute + 55) % 60) },
             onIncrement = { onTimeChange(hour, (minute + 5) % 60) },
         )
@@ -132,14 +136,20 @@ internal fun TimeStepperRow(
 }
 
 @Composable
-private fun ScheduleStepper(value: String, onDecrement: () -> Unit, onIncrement: () -> Unit) {
+private fun ScheduleStepper(
+    value: String,
+    decrementLabel: String,
+    incrementLabel: String,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onDecrement) {
-            Icon(Icons.Filled.Remove, contentDescription = stringResource(R.string.sync_schedule_decrement))
+            Icon(Icons.Filled.Remove, contentDescription = decrementLabel)
         }
         Text(value, style = MaterialTheme.typography.titleMedium)
         IconButton(onClick = onIncrement) {
-            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.sync_schedule_increment))
+            Icon(Icons.Filled.Add, contentDescription = incrementLabel)
         }
     }
 }

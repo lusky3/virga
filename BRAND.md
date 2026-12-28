@@ -99,7 +99,9 @@ Launcher: `app/src/main/res/mipmap-anydpi-v26/ic_launcher` (minSdk 26 → adapti
 | Token | Hex | Role |
 |---|---|---|
 | `VirgaBlue` | `#1E6FD9` | Primary seed |
-| `VirgaTeal` | `#1FA8A0` | Secondary seed |
+| `VirgaTeal` | `#1FA8A0` | Secondary seed; gradient and icon only, never text on light surfaces |
+| `VirgaTealAccessible` | `#00796F` | Light-theme teal for text and icons (secondary, `running`): 4.8:1 on cards, 5.3:1 on white |
+| `VirgaWarningAccessible` | `#9C5E00` | Light-theme `warning` amber: 4.7:1 on cards, 5.2:1 on white |
 | `VirgaBlueDark` | `#0B3C7A` | Deep brand navy (icon bg, gradient end-dark) |
 | `VirgaError` | `#BA1A1A` | Error |
 | `VirgaSuccess` / `VirgaSuccessDark` | `#2E7D32` / `#81C784` | Success (light/dark) |
@@ -126,14 +128,14 @@ via `LocalVirgaColors` (a `CompositionLocal`), set inside `VirgaTheme`:
 |---|---|---|---|
 | `success` | `VirgaSuccess` | `VirgaSuccessDark` | succeeded runs, "in sync" |
 | `successContainer` / `onSuccess…` | derived | derived | success badges/strips |
-| `warning` / `warningContainer` | amber `#B26A00` / derived | `#FFB868` / derived | conflicts, "needs attention", lost-permission |
-| `running` | `VirgaTeal` | `VirgaTealDark` | active transfer (the "precipitation" accent) |
+| `warning` / `warningContainer` | amber `#9C5E00` / derived | `#FFB868` / derived | conflicts, "needs attention", lost-permission |
+| `running` | `VirgaTealAccessible` | `VirgaTealDark` | active transfer (the "precipitation" accent) |
 | `info` | `VirgaBlue` | `VirgaBlueDarkPrimary` | neutral notices |
 
 Always pair fg/bg with WCAG-AA contrast (§4.7). Status mapping table is in §10.
 
 ### 4.5 Gradients — the atmosphere, used sparingly
-- **Hero gradient:** vertical/diagonal `VirgaBlue → VirgaTeal` (light) / `VirgaBlueDark → VirgaTeal` (dark).
+- **Hero gradient:** vertical/diagonal `VirgaBlue → VirgaTeal` (light) / `VirgaBlueDark → VirgaTeal` (dark). Content on it (icons, progress bar, text) is `onHero` white, never a semantic color.
 - **Where allowed:** onboarding hero, the first-run/empty-state hero, the run-detail header, and the live-sync
   "precipitation" progress treatment. **Nowhere else.** Gradients are punctuation, not wallpaper — never behind body
   content or lists, never under text without a scrim.

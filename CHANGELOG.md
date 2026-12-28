@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A sync started by a folder change, a Wi-Fi or charging trigger, the widget, the Quick Settings tile, the "Sync all" shortcut or the notification's Retry now follows the task's own settings. A task set to Wi-Fi only no longer uploads over mobile data, and a task set to charging only waits for a charger. Automatic triggers also wait out quiet hours. A sync that has to wait shows as "Waiting" on its task and can be cancelled there. "Sync now" and "Sync all" inside the app ask first when a task's settings aren't met, and one yes runs it once without changing the task.
+- Accessibility: in light mode the green-blue "running" text, the warning amber and the status icons on the Home header now have enough contrast to read. TalkBack can open a sync task from the list. In the file browser, selecting a folder with TalkBack selects it instead of opening it, and each row says whether it is selected. Unlabeled buttons, the on/off switch on each task, the hour and minute buttons and several settings switches now have clear names, and bottom sheets keep TalkBack and keyboard focus inside them and respect "remove animations". The sort menu marks the chosen order with a check mark.
 - Setup on the Google Play version no longer shows a "Storage access not yet granted" page for
   all-files access it never asks for, and the battery page now explains the settings list that
   version really opens.

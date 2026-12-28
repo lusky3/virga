@@ -159,7 +159,7 @@ fun SyncTaskEditScreen(
                     imeAction = ImeAction.Next,
                 ),
                 trailingIcon = if (form.name.isNotEmpty()) {
-                    { IconButton(onClick = { viewModel.update { f -> f.copy(name = "") } }) { Icon(Icons.Filled.Clear, null) } }
+                    { IconButton(onClick = { viewModel.update { f -> f.copy(name = "") } }) { Icon(Icons.Filled.Clear, stringResource(R.string.sync_edit_cd_clear_field)) } }
                 } else null,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -207,7 +207,7 @@ fun SyncTaskEditScreen(
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 trailingIcon = if (form.remotePath.isNotEmpty()) {
-                    { IconButton(onClick = { viewModel.update { f -> f.copy(remotePath = "") } }) { Icon(Icons.Filled.Clear, null) } }
+                    { IconButton(onClick = { viewModel.update { f -> f.copy(remotePath = "") } }) { Icon(Icons.Filled.Clear, stringResource(R.string.sync_edit_cd_clear_field)) } }
                 } else null,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -407,7 +407,7 @@ private fun SourcePathField(
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             trailingIcon = if (value.isNotEmpty()) {
-                { IconButton(onClick = onClear) { Icon(Icons.Filled.Clear, null) } }
+                { IconButton(onClick = onClear) { Icon(Icons.Filled.Clear, stringResource(R.string.sync_edit_cd_clear_field)) } }
             } else null,
             modifier = Modifier
                 .fillMaxWidth()
