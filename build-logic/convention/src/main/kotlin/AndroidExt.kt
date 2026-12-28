@@ -71,6 +71,7 @@ internal fun Project.configureTestTasks() {
         useJUnitPlatform()
         testLogging {
             events("skipped", "failed")
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
         addTestListener(object : org.gradle.api.tasks.testing.TestListener {
             override fun beforeSuite(suite: TestDescriptor) = Unit
