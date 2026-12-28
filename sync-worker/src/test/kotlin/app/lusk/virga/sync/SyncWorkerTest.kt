@@ -35,6 +35,7 @@ import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
@@ -1244,7 +1245,7 @@ class SyncWorkerTest {
         val task = realPathTask(mirror = true, maxDelete = 3)
         stubRealPath(task)
         coEvery { executor.run(any(), any(), any(), any(), any()) } returns
-            flow { throw VirgaError.Rclone(message = "failed to delete 7 files") }
+            flow { throw VirgaError.Rclone(message = "--max-delete threshold reached") }
 
         buildWorker().doWork()
 
@@ -1253,6 +1254,90 @@ class SyncWorkerTest {
         assertThat(msg.captured).contains("limit of 3")
         assertThat(msg.captured).contains("Max deletes before abort")
         assertThat(msg.captured).contains("may already have been deleted")
+    }
+
+    @Test
+    fun mirror_failedDeletionForAnotherReason_isNotReportedAsTheLimit() = runBlocking {
+        val task = realPathTask(mirror = true, maxDelete = 3)
+        stubRealPath(task)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { throw VirgaError.Rclone(message = "remove /x/a.txt: permission denied") }
+
+        buildWorker().doWork()
+
+        val msg = slot<String>()
+        coVerify { historyRepository.finishRun(RUN_ID, SyncStatus.FAILED, any(), any(), any(), capture(msg), any(), any(), any(), any(), any(), any()) }
+        assertThat(msg.captured).contains("permission denied")
+        assertThat(msg.captured).doesNotContain("limit of")
+    }
+
+    @Test
+    fun failedRun_withAnUnreadableLocalFile_doesNotAskToSignInAgain() = runBlocking {
+        val task = realPathTask()
+        stubRealPath(task)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { throw VirgaError.Rclone(message = "failed to open source object: permission denied") }
+
+        buildWorker().doWork()
+
+        coVerify(exactly = 0) { remoteRepository.setNeedsReauth(any(), true) }
+    }
+
+    @Test
+    fun failedRun_withAnExpiredToken_stillAsksToSignInAgain() = runBlocking {
+        val task = realPathTask()
+        stubRealPath(task)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { throw VirgaError.Rclone(message = "oauth2: cannot fetch token: 401 Unauthorized") }
+
+        buildWorker().doWork()
+
+        coVerify { remoteRepository.setNeedsReauth("gdrive", true) }
+    }
+
+    @Test
+    fun stagingFailures_surviveADaemonThatFailsToStart() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } returns LocalStaging.StagedSource(
+            localPath = "/cache/saf-stage/abc-$RUN_ID", isStaged = true, treeUriString = "content://tree",
+            cacheDir = java.io.File("/cache/saf-stage/abc-$RUN_ID"), stagedFileCount = 2, fullyStaged = false,
+            stageFailures = listOf(LocalStaging.StageFailure("big.mov", "read stalled, file skipped")),
+            stageErrorCount = 1,
+        )
+        coEvery { engine.acquireDaemon() } throws java.io.IOException("daemon did not start")
+
+        buildWorker().doWork()
+
+        val failed = slot<String>()
+        coVerify { historyRepository.finishRun(RUN_ID, SyncStatus.FAILED, any(), any(), any(), any(), any(), capture(failed), any(), any(), any(), any()) }
+        assertThat(failed.captured).contains("big.mov")
+    }
+
+    @Test
+    fun cancelWhileWritingBack_isRecordedCancelled_notLeftRunning() = runBlocking {
+        val task = task(direction = SyncDirection.DOWNLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        val staged = LocalStaging.StagedSource(
+            localPath = "/cache/saf-stage/abc-$RUN_ID", isStaged = true, treeUriString = "content://tree",
+            cacheDir = java.io.File("/cache/saf-stage/abc-$RUN_ID"),
+        )
+        coEvery { staging.prepare(any(), any(), any()) } returns staged
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 3)) }
+        // The write-back ignores the cancel and returns normally (the real one is not
+        // cancellable file by file), so the worker itself must notice it.
+        coEvery { staging.writeBack(staged) } coAnswers {
+            kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.cancel()
+            Unit
+        }
+
+        val run = async { buildWorker().doWork() }
+        val outcome = runCatching { run.await() }
+
+        assertThat(outcome.exceptionOrNull()).isInstanceOf(CancellationException::class.java)
+        coVerify { historyRepository.finishRun(RUN_ID, SyncStatus.CANCELLED, any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { historyRepository.finishRun(RUN_ID, SyncStatus.SUCCESS, any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     private fun task(direction: SyncDirection) = SyncTask(

@@ -7,6 +7,9 @@ import app.lusk.virga.core.common.dispatchers.DispatcherProvider
 import app.lusk.virga.core.common.model.SyncDirection
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -65,7 +68,9 @@ class LocalStaging @Inject constructor(
 
     /** Copy coroutines are NOT children of the caller: a read that never returns can't be
      *  cancelled, and as a child it would hold the whole run hostage. */
-    private val copyScope = CoroutineScope(SupervisorJob())
+    private val copyScope = CoroutineScope(
+        SupervisorJob() + CoroutineExceptionHandler { _, _ -> /* run() records its own failures */ },
+    )
 
     data class StagedSource(
         val localPath: String,
@@ -135,7 +140,7 @@ class LocalStaging @Inject constructor(
                         stagedFileCount = 0,
                     )
                 }
-                val tally = CopyTally()
+                val tally = CopyTally(stageDir = stageDir)
                 copyTreeToLocal(tree, stageDir, tally, "")
                 return@withContext StagedSource(
                     localPath = stageDir.absolutePath,
@@ -210,7 +215,12 @@ class LocalStaging @Inject constructor(
     // --- private helpers ---
 
     /** Running totals for a staging copy: files written vs. files that failed/skipped. */
-    internal class CopyTally(var copied: Int = 0, var errors: Int = 0, var timeouts: Int = 0) {
+    internal class CopyTally(
+        var copied: Int = 0,
+        var errors: Int = 0,
+        var timeouts: Int = 0,
+        val stageDir: File? = null,
+    ) {
         val failures = mutableListOf<StageFailure>()
 
         /** Fold one file's [CopyOutcome] into the totals. A timeout counts as BOTH a
@@ -239,6 +249,7 @@ class LocalStaging @Inject constructor(
      */
     private suspend fun copyTreeToLocal(dir: DocumentFile, dest: File, tally: CopyTally, rel: String) {
         for (child in dir.listFiles()) {
+            currentCoroutineContext().ensureActive()
             val path = rel + (child.name ?: "?")
             val target = safeChild(dest, child.name)
             if (target == null) {
@@ -253,20 +264,20 @@ class LocalStaging @Inject constructor(
             } else if (tally.timeouts >= MAX_WEDGED_READS) {
                 tally.fail(path, "not attempted: the source storage stopped responding")
             } else {
-                tally.record(copyDocumentToFileTimed(child.uri, target), path)
+                tally.record(copyDocumentToFileTimed(child.uri, target, tally.stageDir), path)
             }
         }
     }
 
     /** Copies one SAF document to [dest]; the read is abandoned after [STALL_TIMEOUT_MS]
      *  without progress. Open/IO failures give [CopyOutcome.ERROR]. */
-    private suspend fun copyDocumentToFileTimed(uri: Uri, dest: File): CopyOutcome {
+    private suspend fun copyDocumentToFileTimed(uri: Uri, dest: File, stageDir: File?): CopyOutcome {
         val stream = try {
             context.contentResolver.openInputStream(uri) ?: return CopyOutcome.ERROR
         } catch (_: Exception) {
             return CopyOutcome.ERROR
         }
-        return copyStreamTimed(stream, dest, STALL_TIMEOUT_MS)
+        return copyStreamTimed(stream, dest, STALL_TIMEOUT_MS, stageDir)
     }
 
     /**
@@ -277,8 +288,13 @@ class LocalStaging @Inject constructor(
      * wakes). A TIMEOUT/ERROR never leaves a partial file in the stage, otherwise an
      * additive upload could ship a truncated file.
      */
-    private suspend fun copyStreamTimed(stream: InputStream, dest: File, stallMs: Long): CopyOutcome {
-        val progress = StagedCopy(stream, dest)
+    private suspend fun copyStreamTimed(
+        stream: InputStream,
+        dest: File,
+        stallMs: Long,
+        stageDir: File? = null,
+    ): CopyOutcome {
+        val progress = StagedCopy(stream, dest) { removeStageIfFinished(stageDir) }
         val copy = copyScope.launch(dispatchers.io) { progress.run() }
         val poll = minOf(250L, maxOf(10L, stallMs / 4))
         try {
@@ -299,7 +315,7 @@ class LocalStaging @Inject constructor(
     }
 
     /** State shared between the copy thread and the watcher, plus the copy loop itself. */
-    private class StagedCopy(val stream: InputStream, val dest: File) {
+    private class StagedCopy(val stream: InputStream, val dest: File, val onAbandoned: () -> Unit) {
         @Volatile var lastProgressNs: Long = System.nanoTime()
         @Volatile var abandoned = false
         @Volatile var copied = false
@@ -309,7 +325,7 @@ class LocalStaging @Inject constructor(
         fun run() {
             try {
                 stream.use { input ->
-                    dest.outputStream().use { output ->
+                    if (!abandoned) dest.outputStream().use { output ->
                         val buf = ByteArray(COPY_BUFFER_BYTES)
                         while (!abandoned) {
                             val n = input.read(buf)
@@ -322,11 +338,17 @@ class LocalStaging @Inject constructor(
                         }
                     }
                 }
-            } catch (_: IOException) {
+            } catch (_: Exception) {
+                // IOException, or a SecurityException when access is withdrawn mid-run: either
+                // way this one file failed. Never let it escape and take the app down.
                 copied = false
             }
-            // Woke up after being abandoned: the file is no longer wanted.
-            if (abandoned) runCatching { dest.delete() }
+            // Woke up after being abandoned: the file is no longer wanted, and the run may
+            // already have swept the stage dir, so tidy up whatever this thread left behind.
+            if (abandoned) {
+                runCatching { dest.delete() }
+                onAbandoned()
+            }
         }
     }
 
@@ -338,20 +360,30 @@ class LocalStaging @Inject constructor(
         runCatching { progress.dest.delete() }
     }
 
+    /** Removes [stageDir] when its run has already cleaned up (so it is no longer active):
+     *  a copy abandoned mid-file can recreate files in it after that cleanup ran. */
+    private fun removeStageIfFinished(stageDir: File?) {
+        if (stageDir != null && stageDir.absolutePath !in activeStages) {
+            runCatching { stageDir.deleteRecursively() }
+        }
+    }
+
     /** Test-only entry point: run the timeout/close logic against a supplied stream. */
     internal suspend fun copyDocumentToFileTimedForTest(
         stream: InputStream,
         dest: File,
         timeoutMs: Long,
-    ): CopyOutcome = copyStreamTimed(stream, dest, timeoutMs)
+        stageDir: File? = null,
+    ): CopyOutcome = copyStreamTimed(stream, dest, timeoutMs, stageDir)
 
-    private fun copyLocalToTree(src: File, treeDir: DocumentFile, tally: CopyTally) {
+    private suspend fun copyLocalToTree(src: File, treeDir: DocumentFile, tally: CopyTally) {
         val children = src.listFiles() ?: return
         // Snapshot the tree's existing entries once. DocumentFile.findFile is an
         // O(n) provider query per call, so calling it per child would be O(n^2)
         // round-trips for a wide directory.
         val existing = treeDir.listFiles().mapNotNull { doc -> doc.name?.let { it to doc } }.toMap()
         for (child in children) {
+            currentCoroutineContext().ensureActive()
             if (child.isDirectory) {
                 val subDoc = existing[child.name]?.takeIf { it.isDirectory }
                     ?: treeDir.createDirectory(child.name)

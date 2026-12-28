@@ -1,11 +1,14 @@
 package app.lusk.virga.sync
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
@@ -27,6 +30,8 @@ import app.lusk.virga.core.rclone.isAuthError
 import app.lusk.virga.core.rclone.RcloneEngine
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 
@@ -197,77 +202,27 @@ open class SyncWorker @AssistedInject constructor(
         // makes staging skip and the run fall through to the failure epilogue, where it
         // is RECORDED (not swallowed). content:// + UPLOAD/BISYNC only; other sources
         // and downloads pass straight through (probe() short-circuits to OK).
-        if (task.sourcePath.startsWith("content://") &&
-            (task.direction == SyncDirection.UPLOAD || task.direction == SyncDirection.BISYNC)
-        ) {
-            val health = sourceHealthCheck.probe(task.sourcePath)
-            preflightFailureMessage(health)?.let { warning ->
-                log.line(warning)
-                if (health != SourceHealthCheck.HealthResult.OK) {
-                    failure = VirgaError.Storage(warning)
-                }
-            }
-        }
+        failure = sampleReadFailure(task, log)
 
-          // Only stage when the preflight passed: a failed probe must not trigger the
-          // doomed staging copy.
-          if (failure == null) {
+        // Only stage when the preflight passed: a failed probe must not trigger the
+        // doomed staging copy.
+        if (failure == null) {
             staged = staging.prepare(task.sourcePath, task.direction, runId)
             if (staged.isStaged) effectiveTask = task.copy(sourcePath = staged.localPath)
             stagingTimeoutWarning(staged.readTimeouts)?.let { log.line(it) }
-          }
-          // Skip the whole sync body when the preflight already failed: the failure
-          // is recorded by the epilogue below. Guarding here (rather than staging the
-          // copy + leasing the daemon for a doomed run) is the point of the preflight.
-          if (failure == null) {
+            // Keep the unstaged file names even if the daemon fails to start next.
+            failedFiles = mergeStagingFailures(failedFiles, staged.stageFailures)
+        }
+        // Skip the whole sync body when the preflight already failed: the failure
+        // is recorded by the epilogue below. Guarding here (rather than staging the
+        // copy + leasing the daemon for a doomed run) is the point of the preflight.
+        if (failure == null) {
             // Lease the shared daemon for the lifetime of this sync (released in finally).
             engine.acquireDaemon()
             leased = true
-            // Guard: the SAF source folder couldn't be read (its persisted access
-            // permission was lost). Staging is empty, so proceeding with an upload
-            // mirror would DELETE the cloud destination. Fail loudly and tell the
-            // user to re-select the folder instead.
-            val stagedUploadLike = staged.isStaged &&
-                (task.direction == SyncDirection.UPLOAD || task.direction == SyncDirection.BISYNC)
-            if (stagedUploadLike && !staged.sourceReadable) {
-                failure = VirgaError.Storage(
-                    "Can't read the selected folder — re-select it for this task (its access permission was lost).",
-                )
-            } else if (stagedUploadLike && staged.nothingStaged) {
-                failure = VirgaError.Storage(
-                    "Couldn't read any file in the selected folder. Check the folder's access and that the card or drive works, then try again.",
-                )
-            } else if (stagedUploadLike && !staged.fullyStaged && (allowDeletes || task.direction == SyncDirection.BISYNC)) {
-                // Some source files couldn't be staged. Running a delete-enabled mirror
-                // (or bisync) against the incomplete copy would delete their counterparts
-                // on the cloud destination — abort instead of risking data loss.
-                failure = VirgaError.Storage(
-                    "Couldn't read every file in the selected folder; stopping so the mirror doesn't delete files on the cloud. Check the folder's access and try again.",
-                )
-            } else {
-                // Guard: a 'local'-type rclone remote points at a real filesystem path,
-                // which the rclone child process can't reach under scoped storage (no
-                // all-files access). Fail with a clear message instead of an opaque
-                // rclone error. listRemotes() reuses the same daemon the sync starts.
-                val remoteType = engine.listRemotes().firstOrNull { it.name == task.remoteName }?.type
-                val realPathSource = !task.sourcePath.startsWith("content://")
-                val destructive = (allowDeletes && task.direction != SyncDirection.BISYNC) || allowMove
-                if (remoteType == "local" && !allFilesAccessGranted()) {
-                    failure = VirgaError.Rclone(
-                        message = "Local-disk remotes need all-files access, which isn't granted on this build. Use a cloud remote.",
-                    )
-                } else if (destructive && realPathSource && !allFilesAccessGranted()) {
-                    failure = VirgaError.Storage(NO_ALL_FILES_ACCESS_MESSAGE)
-                } else if (allowDeletes && task.direction != SyncDirection.BISYNC &&
-                    !(staged.isStaged && task.direction == SyncDirection.DOWNLOAD)
-                ) {
-                    failure = try {
-                        mirrorProblem(task, effectiveTask.sourcePath)?.let { VirgaError.Storage(it) }
-                    } catch (e: VirgaError) {
-                        e // network/auth errors keep their type so retry and re-auth still apply
-                    }
-                }
-                if (failure == null) {
+            val stagedProblem = stagedSourceFailure(task, staged, allowDeletes)
+            failure = stagedProblem ?: realPathGuardFailure(task, staged, effectiveTask, allowDeletes, allowMove)
+            if (failure == null) {
                 // B7: pre-sync conflict detection for one-way tasks (DETECTION-ONLY).
                 // Runs a check before the actual sync and records advisory conflicts so
                 // the user sees them in ConflictsScreen. Does NOT change the sync outcome.
@@ -310,8 +265,7 @@ open class SyncWorker @AssistedInject constructor(
                         }
                     }
                 }
-            }
-          }
+        }
             // Capture per-file failures while the daemon lease is still held. Only
             // attempted on a partial-success run (errorCount > 0, no fatal failure):
             // a fatal abort has no meaningful per-file list. Cap at FAILED_FILES_CAP
@@ -336,6 +290,9 @@ open class SyncWorker @AssistedInject constructor(
                     failure = VirgaError.Storage(e.message ?: "Failed to write back to folder")
                 }
             }
+            // A cancel that arrived while the body was finishing must be recorded as a
+            // cancel below, not slip past into the success epilogue and leave the run RUNNING.
+            currentCoroutineContext().ensureActive()
         } catch (t: kotlinx.coroutines.CancellationException) {
             // The worker was cancelled (user cancel, WorkManager stop, or scheduler
             // REPLACE). Record the run as CANCELLED before rethrowing — under
@@ -453,23 +410,14 @@ open class SyncWorker @AssistedInject constructor(
             }
             Result.success()
         } else {
-            val sourceIsLocal = !task.sourcePath.startsWith("content://") || staged.isStaged
-            val msg = (failure as? VirgaError.Stall)
-                ?.let { stallUserMessage(it, task.direction, sourceIsLocal) }
-                ?: maxDeleteMessageOrNull(failure, task, allowDeletes)
-                ?: failure.message ?: "Sync failed"
+            val msg = failureMessage(failure, task, staged, allowDeletes)
             log.line("Failed: $msg")
             finishFailed(runId, last, msg, log.path.takeIf { log.flush() }, task.direction, runStartMs, task.remoteName, metered, failedFiles, staged.stageErrorCount)
             runCatching {
                 NotificationManagerCompat.from(applicationContext)
                     .notify(SyncNotifications.resultId(taskId), notifications.error(task.name, msg, taskId))
             }
-            // Auth failures are non-retryable and mark the remote so the UI can prompt re-auth.
-            // Recognise both the typed VirgaError.Auth and message-shaped auth errors.
-            if (failure is VirgaError.Auth || isAuthError(msg)) {
-                runCatching { remoteRepository.setNeedsReauth(task.remoteName, true) }
-                    .onFailure { Log.w(TAG, "Failed to set needsReauth flag for ${task.remoteName}", it) }
-            }
+            flagSignInFailure(failure, msg, task.remoteName)
             retryDecision(failure, runAttemptCount, task)
         }
 
@@ -735,6 +683,119 @@ open class SyncWorker @AssistedInject constructor(
             .getOrElse { 0L }
         return usedBytes >= prefs.meteredCapMb * 1024 * 1024
     }
+
+    /** Sample-read preflight of a SAF upload/bisync source (see the call site). Null when it passes. */
+    private suspend fun sampleReadFailure(task: SyncTask, log: RunLogWriter): VirgaError? {
+        val uploadLike = task.direction == SyncDirection.UPLOAD || task.direction == SyncDirection.BISYNC
+        if (!task.sourcePath.startsWith("content://") || !uploadLike) return null
+        val health = sourceHealthCheck.probe(task.sourcePath)
+        val warning = preflightFailureMessage(health) ?: return null
+        log.line(warning)
+        return if (health != SourceHealthCheck.HealthResult.OK) VirgaError.Storage(warning) else null
+    }
+
+    /** The text recorded and shown for a failed run. */
+    private fun failureMessage(
+        failure: Throwable,
+        task: SyncTask,
+        staged: LocalStaging.StagedSource,
+        allowDeletes: Boolean,
+    ): String {
+        val sourceIsLocal = !task.sourcePath.startsWith("content://") || staged.isStaged
+        return (failure as? VirgaError.Stall)?.let { stallUserMessage(it, task.direction, sourceIsLocal) }
+            ?: maxDeleteMessageOrNull(failure, task, allowDeletes)
+            ?: failure.message ?: "Sync failed"
+    }
+
+    /** A failed run that was refused for signing in marks the remote so the UI can prompt
+     *  to sign in again. Not for a permission error on one local file: [isSignInError]. */
+    private suspend fun flagSignInFailure(failure: Throwable, message: String, remoteName: String) {
+        if (failure is VirgaError.Auth || isSignInError(message)) {
+            runCatching { remoteRepository.setNeedsReauth(remoteName, true) }
+                .onFailure { Log.w(TAG, "Failed to set needsReauth flag for $remoteName", it) }
+        }
+    }
+
+    /** Guards on a staged SAF source: an unreadable or incompletely staged folder must not
+     *  reach an upload mirror or two-way sync, which would delete cloud files. Null when fine. */
+    private fun stagedSourceFailure(task: SyncTask, staged: LocalStaging.StagedSource, allowDeletes: Boolean): VirgaError? {
+        if (!staged.isStaged || task.direction == SyncDirection.DOWNLOAD) return null
+        val twoWay = task.direction == SyncDirection.BISYNC
+        val message = when {
+            !staged.sourceReadable ->
+                "Can't read the selected folder — re-select it for this task (its access permission was lost)."
+            staged.nothingStaged ->
+                "Couldn't read any file in the selected folder. Check the folder's access and that the card or " +
+                    "drive works, then try again."
+            !staged.fullyStaged && (allowDeletes || twoWay) ->
+                "Couldn't read every file in the selected folder; stopping so the mirror doesn't delete files " +
+                    "on the cloud. Check the folder's access and try again."
+            else -> null
+        }
+        return message?.let { VirgaError.Storage(it) }
+    }
+
+    /** Guards that need the daemon: local-disk remotes, access to a real-path folder, and the
+     *  mirror's empty-source check. Null when the run may go on. */
+    private suspend fun realPathGuardFailure(
+        task: SyncTask,
+        staged: LocalStaging.StagedSource,
+        effectiveTask: SyncTask,
+        allowDeletes: Boolean,
+        allowMove: Boolean,
+    ): VirgaError? {
+        val mirrored = allowDeletes && task.direction != SyncDirection.BISYNC
+        return localRemoteFailure(task)
+            ?: if (mirrored || allowMove) {
+                realPathAccessFailure(task, allowMove) ?: emptySourceFailure(task, staged, effectiveTask, mirrored)
+            } else {
+                null
+            }
+    }
+
+    /** A 'local'-type rclone remote points at a real path the rclone child can't reach under
+     *  scoped storage. listRemotes() reuses the daemon the sync starts. */
+    private suspend fun localRemoteFailure(task: SyncTask): VirgaError? {
+        val remoteType = engine.listRemotes().firstOrNull { it.name == task.remoteName }?.type
+        return if (remoteType == "local" && !allFilesAccessGranted()) {
+            VirgaError.Rclone(
+                message = "Local-disk remotes need all-files access, which isn't granted on this build. Use a cloud remote.",
+            )
+        } else {
+            null
+        }
+    }
+
+    /** What a mirror or move of a real (non content://) folder needs on this Android version. */
+    private fun realPathAccessFailure(task: SyncTask, allowMove: Boolean): VirgaError? =
+        if (task.sourcePath.startsWith("content://")) {
+            null
+        } else {
+            realPathAccessProblem(
+                Build.VERSION.SDK_INT, allFilesAccessGranted(), readStorageGranted(), task.direction, allowMove,
+            )?.let { VirgaError.Storage(it) }
+        }
+
+    /** The mirror's empty-source check; a staged download writes to its cache dir, so skips it. */
+    private suspend fun emptySourceFailure(
+        task: SyncTask,
+        staged: LocalStaging.StagedSource,
+        effectiveTask: SyncTask,
+        mirrored: Boolean,
+    ): VirgaError? {
+        val stagedDownload = staged.isStaged && task.direction == SyncDirection.DOWNLOAD
+        if (!mirrored || stagedDownload) return null
+        return try {
+            mirrorProblem(task, effectiveTask.sourcePath)?.let { VirgaError.Storage(it) }
+        } catch (e: VirgaError) {
+            e // network/auth errors keep their type so retry and re-auth still apply
+        }
+    }
+
+    /** Whether the storage read permission is held (test seam). */
+    internal open fun readStorageGranted(): Boolean =
+        ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
 
     /** Whether all-files access is held (test seam; always false before Android 11). */
     internal open fun allFilesAccessGranted(): Boolean = hasAllFilesAccess()

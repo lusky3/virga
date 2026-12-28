@@ -277,6 +277,26 @@ class RcloneJsonTest {
         assertThat(obj["_config"]!!.jsonObject.containsKey("MaxDelete")).isFalse()
     }
 
+    @Test
+    fun `putConfig keeps other extraConfig entries for BisyncOptions and SyncOptions`() {
+        val extra = mapOf("MaxDelete" to 5, "CheckSum" to false, "Label" to "x")
+        val bi = buildJsonObject { putConfig(BisyncOptions(extraConfig = extra)) }["_config"]!!.jsonObject
+        assertThat(bi.keys).containsAtLeast("CheckSum", "Label")
+        assertThat(bi.containsKey("MaxDelete")).isFalse()
+        val one = buildJsonObject {
+            putConfig(SyncOptions(direction = SyncDirection.UPLOAD, extraConfig = extra))
+        }["_config"]!!.jsonObject
+        assertThat(one["MaxDelete"]?.jsonPrimitive?.contentOrNull).isEqualTo("5")
+        assertThat(one["CheckSum"]?.jsonPrimitive?.booleanOrNull).isFalse()
+        assertThat(one["Label"]?.jsonPrimitive?.contentOrNull).isEqualTo("x")
+    }
+
+    @Test
+    fun `putConfig omits MaxDelete for SyncOptions when unset`() {
+        val cfg = buildJsonObject { putConfig(SyncOptions(direction = SyncDirection.UPLOAD)) }["_config"]!!.jsonObject
+        assertThat(cfg.containsKey("MaxDelete")).isFalse()
+    }
+
     // --- B7: putConfig ConflictResolve (bisync only) -----------------------
 
     @Test

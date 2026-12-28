@@ -58,6 +58,7 @@ class SyncExecutorTest {
         override suspend fun getConfig() = RcloneConfig(emptyMap())
         override suspend fun importConfig(confContent: String) = Unit
         override suspend fun listDir(remote: String, path: String, recurse: Boolean, filters: List<String>): List<FileItem> = emptyList()
+        override suspend fun hasFiles(remote: String, path: String, filter: app.lusk.virga.core.rclone.SourceFilter): Boolean = false
         override suspend fun deleteFile(remote: String, path: String) = Unit
         override suspend fun moveFile(source: String, dest: String) = Unit
         override suspend fun copyFile(source: String, dest: String) = Unit

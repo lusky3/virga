@@ -409,6 +409,29 @@ class RcloneEngineImpl @Inject constructor(
         }
     }
 
+    override suspend fun hasFiles(remote: String, path: String, filter: SourceFilter): Boolean =
+        withLease { d ->
+            val result = try {
+                rc(d, "operations/list", hasFilesParams(remote, path, filter))
+            } catch (e: VirgaError.Rclone) {
+                // rc() wraps every non-2xx answer alike: tell a timeout from a real failure.
+                throw classifyJobError(e.message.orEmpty())
+            }
+            result["list"]?.jsonArray?.isNotEmpty() ?: false
+        }
+
+    private fun hasFilesParams(remote: String, path: String, filter: SourceFilter) = buildJsonObject {
+        put("fs", remote)
+        put(KEY_REMOTE, path)
+        putJsonObject("opt") {
+            put("recurse", true)
+            put("filesOnly", true)
+            put("noModTime", true)
+            put("noMimeType", true)
+        }
+        putFilters(filter.rules, filter.minSize, filter.maxSize, filter.minAge, filter.maxAge)
+    }
+
     override fun sync(
         source: String,
         dest: String,
@@ -692,7 +715,26 @@ class RcloneEngineImpl @Inject constructor(
         if (tolerateFileErrors) {
             partialSuccessStats(d, group, requireWork)?.let { return it.copy(statsGroup = group, lastError = jobError) }
         }
-        throw classifyJobError(jobError)
+        throw classifyJobError(deleteFailureCause(d, group, jobError))
+    }
+
+    /**
+     * rclone words every failed deletion "failed to delete N files", whether it hit the
+     * --max-delete limit or a permission, network or sign-in error. The real cause is in
+     * core/stats `lastError`, so use it for those. If the stats can't be read, keep the
+     * job error: it is never mistaken for the limit.
+     */
+    private suspend fun deleteFailureCause(d: RcloneDaemon, group: String, jobError: String): String {
+        if (!FAILED_DELETE.containsMatchIn(jobError)) return jobError
+        val cause = try {
+            rc(d, CMD_CORE_STATS, buildJsonObject { put(KEY_GROUP, group) })["lastError"]
+                ?.jsonPrimitive?.contentOrNull
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        return cause?.takeIf { it.isNotBlank() } ?: jobError
     }
 
     /** Final transfer stats for a finished job, as [SyncProgress]. */
@@ -977,6 +1019,8 @@ class RcloneEngineImpl @Inject constructor(
         )
         // rclone RC parameter key naming the (sub)path within a remote's filesystem.
         const val KEY_REMOTE = "remote"
+        // rclone's job error for ANY failed deletion; the real cause is in core/stats lastError.
+        val FAILED_DELETE = Regex("failed to delete \\d+ files?", RegexOption.IGNORE_CASE)
         // rclone RC command + param for fetching a job's transfer statistics.
         const val CMD_CORE_STATS = "core/stats"
         const val KEY_GROUP = "group"

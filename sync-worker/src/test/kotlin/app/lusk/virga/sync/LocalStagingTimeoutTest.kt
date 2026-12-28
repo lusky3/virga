@@ -183,4 +183,36 @@ class LocalStagingTimeoutTest {
         assertThat(tally.errors).isEqualTo(2)
         assertThat(tally.timeouts).isEqualTo(1)
     }
+
+    /** An InputStream whose reads throw a runtime error, as a provider does when access is withdrawn. */
+    private class WithdrawnAccessStream : InputStream() {
+        override fun read(): Int = throw SecurityException("permission revoked")
+        override fun read(b: ByteArray, off: Int, len: Int): Int = throw SecurityException("permission revoked")
+    }
+
+    @Test
+    fun `a SecurityException while reading is a failed file, not a crash`() = runBlocking {
+        val dest = File(context.cacheDir, "revoked.bin")
+        // Before the fix this escaped the detached copy coroutine and killed the process.
+        val outcome = staging.copyDocumentToFileTimedForTest(WithdrawnAccessStream(), dest, 5_000L)
+        assertThat(outcome).isEqualTo(LocalStaging.CopyOutcome.ERROR)
+        assertThat(dest.exists()).isFalse()
+    }
+
+    @Test
+    fun `a copy abandoned mid-file leaves no stage dir behind once its run has cleaned up`() = runBlocking {
+        val release = java.util.concurrent.CountDownLatch(1)
+        // A stage dir the run no longer tracks (its cleanup already ran).
+        val stageDir = File(context.cacheDir, "saf-stage/abc-1").apply { mkdirs() }
+        val dest = File(stageDir, "wedged.bin")
+        val outcome = kotlinx.coroutines.withTimeout(5_000) {
+            staging.copyDocumentToFileTimedForTest(UnstoppableStream(release), dest, 100L, stageDir)
+        }
+        assertThat(outcome).isEqualTo(LocalStaging.CopyOutcome.TIMEOUT)
+        // The wedged read finally returns after the abandon; the thread must tidy up the stage dir.
+        release.countDown()
+        val deadline = System.currentTimeMillis() + 2_000
+        while (stageDir.exists() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertThat(stageDir.exists()).isFalse()
+    }
 }
