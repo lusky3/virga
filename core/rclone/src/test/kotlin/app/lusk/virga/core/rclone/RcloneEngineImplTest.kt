@@ -1719,4 +1719,101 @@ class RcloneEngineImplTest {
         coVerify { configManager.cleanup() }
         coVerify(exactly = 0) { configManager.persistAndCleanup() }
     }
+
+    // --- move (deleteSource) is destructive for the SOURCE: errors and stalls hard-fail ---
+
+    @Test fun `sync move with a file-level error throws instead of completing as partial success`() = runTest(testDispatcher) {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "sync/move", any()) } returns
+            buildJsonObject { put("jobid", 21) }
+        coEvery { apiClient.call(any(), any(), any(), "job/status", any()) } returns
+            buildJsonObject { put("finished", true); put("success", false); put("error", "1 error moving file") }
+        // Non-fatal file error. A copy would tolerate it; a move must not, because the
+        // source is deleted after the transfer.
+        coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {
+            put("errors", 1)
+            put("fatalError", false)
+        }
+
+        engine.startDaemon()
+
+        engine.sync("local:/x", "gdrive:x", SyncOptions(SyncDirection.UPLOAD, deleteSource = true)).test {
+            val err = awaitError()
+            assertThat(err).isInstanceOf(VirgaError::class.java)
+            assertThat(err.message).contains("error moving file")
+        }
+    }
+
+    @Test fun `a stall on sync move throws Stall instead of emitting partial success`() = runTest(testDispatcher) {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "sync/move", any()) } returns
+            buildJsonObject { put("jobid", 22) }
+        coEvery { apiClient.call(any(), any(), any(), "job/status", any()) } returns
+            buildJsonObject { put("finished", false) }
+        coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {
+            put("bytes", 0L); put("checks", 0)
+            put("transferring", kotlinx.serialization.json.buildJsonArray {
+                add(buildJsonObject { put("name", "DCIM/IMG_BAD.jpg") })
+            })
+        }
+        coEvery { apiClient.call(any(), any(), any(), "job/stop", any()) } returns buildJsonObject {}
+
+        engine.startDaemon()
+
+        engine.sync(
+            "local:/x", "gdrive:x",
+            SyncOptions(SyncDirection.UPLOAD, deleteSource = true), stallTimeoutMs = 0L,
+        ).test {
+            awaitItem()
+            val error = awaitError()
+            assertThat(error).isInstanceOf(VirgaError.Stall::class.java)
+            assertThat((error as VirgaError.Stall).file).isEqualTo("DCIM/IMG_BAD.jpg")
+        }
+    }
+
+    // --- DOWNLOAD swaps the endpoints for every command ---
+
+    private suspend fun runAndCaptureEndpoints(command: String, options: SyncOptions): kotlinx.serialization.json.JsonObject {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {}
+        coEvery { apiClient.call(any(), any(), any(), "job/status", any()) } returns
+            buildJsonObject { put("finished", true); put("success", true) }
+        val captured = mutableListOf<kotlinx.serialization.json.JsonObject>()
+        coEvery { apiClient.call(any(), any(), any(), command, capture(captured)) } returns
+            buildJsonObject { put("jobid", 31) }
+
+        engine.startDaemon()
+        engine.sync("local:/x", "gdrive:x", options).test { awaitItem(); awaitComplete() }
+        return captured.first()
+    }
+
+    @Test fun `sync copy on DOWNLOAD reads from the remote and writes to the local path`() = runTest(testDispatcher) {
+        val params = runAndCaptureEndpoints("sync/copy", SyncOptions(SyncDirection.DOWNLOAD))
+        assertThat(params["srcFs"]?.jsonPrimitive?.contentOrNull).isEqualTo("gdrive:x")
+        assertThat(params["dstFs"]?.jsonPrimitive?.contentOrNull).isEqualTo("local:/x")
+    }
+
+    @Test fun `sync sync on DOWNLOAD reads from the remote and writes to the local path`() = runTest(testDispatcher) {
+        val params = runAndCaptureEndpoints("sync/sync", SyncOptions(SyncDirection.DOWNLOAD, deleteExtraneous = true))
+        assertThat(params["srcFs"]?.jsonPrimitive?.contentOrNull).isEqualTo("gdrive:x")
+        assertThat(params["dstFs"]?.jsonPrimitive?.contentOrNull).isEqualTo("local:/x")
+    }
+
+    @Test fun `sync move on DOWNLOAD reads from the remote and writes to the local path`() = runTest(testDispatcher) {
+        val params = runAndCaptureEndpoints("sync/move", SyncOptions(SyncDirection.DOWNLOAD, deleteSource = true))
+        assertThat(params["srcFs"]?.jsonPrimitive?.contentOrNull).isEqualTo("gdrive:x")
+        assertThat(params["dstFs"]?.jsonPrimitive?.contentOrNull).isEqualTo("local:/x")
+    }
+
+    @Test fun `sync on UPLOAD keeps the local path as the source`() = runTest(testDispatcher) {
+        val params = runAndCaptureEndpoints("sync/sync", SyncOptions(SyncDirection.UPLOAD, deleteExtraneous = true))
+        assertThat(params["srcFs"]?.jsonPrimitive?.contentOrNull).isEqualTo("local:/x")
+        assertThat(params["dstFs"]?.jsonPrimitive?.contentOrNull).isEqualTo("gdrive:x")
+    }
 }

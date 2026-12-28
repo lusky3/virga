@@ -102,8 +102,64 @@ class ShareReceiverViewModelTest {
      */
     private fun stubbedUri(displayName: String): Uri {
         val uri = mockk<Uri>(relaxed = true)
+        every { uri.scheme } returns "content"
+        every { uri.authority } returns "com.example.provider"
+        every { uri.encodedAuthority } returns "com.example.provider"
         every { safDisplayName(context, uri) } returns displayName
         return uri
+    }
+
+    // ── address screening ─────────────────────────────────────────────────────
+
+    @Test
+    fun `should leave out file and own-provider addresses and report how many`() = runTest(testDispatcher) {
+        val good = stubbedUri("photo.jpg")
+        val vm = viewModel()
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.setUris(
+            listOf(
+                good,
+                Uri.parse("file:///data/data/app.lusk.virga/files/rclone.conf"),
+                Uri.parse("content://${context.packageName}.fileprovider/cache/x"),
+            ),
+        )
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertThat(state.fileNames).containsExactly("photo.jpg")
+        assertThat(state.rejectedCount).isEqualTo(2)
+        assertThat(state.nothingUsable).isFalse()
+        job.cancel()
+    }
+
+    @Test
+    fun `should report nothing usable when every address is refused`() = runTest(testDispatcher) {
+        val vm = viewModel()
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.setUris(listOf(Uri.parse("file:///data/user/0/app.lusk.virga/files/key")))
+        advanceUntilIdle()
+
+        assertThat(vm.uiState.value.nothingUsable).isTrue()
+        assertThat(vm.uiState.value.rejectedCount).isEqualTo(1)
+        job.cancel()
+    }
+
+    @Test
+    fun `should report nothing usable for a share with no file attached`() = runTest(testDispatcher) {
+        val vm = viewModel()
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.setUris(emptyList())
+        advanceUntilIdle()
+
+        assertThat(vm.uiState.value.nothingUsable).isTrue()
+        assertThat(vm.uiState.value.rejectedCount).isEqualTo(0)
+        job.cancel()
     }
 
     // ── remote list propagation ───────────────────────────────────────────────

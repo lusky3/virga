@@ -137,6 +137,8 @@
     <string name="share_dest_path_hint">Destination folder (optional)</string>
     <string name="share_dest_path_placeholder">Remote root</string>
     <string name="share_upload_button">Upload</string>
+    <string name="share_no_files">Nothing to upload. Share a file to Virga from another app, such as Files or Photos. Text and links can\'t be uploaded.</string>
+    <string name="share_upload_all_failed">Nothing was uploaded</string>
 
     <!-- LockScreen + BiometricGate -->
     <string name="lock_screen_title">Virga is locked</string>

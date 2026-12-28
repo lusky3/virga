@@ -1,8 +1,6 @@
 package app.lusk.virga.sync
 
-import android.content.Context
 import com.google.common.truth.Truth.assertThat
-import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -13,27 +11,14 @@ import java.io.File
  *
  * A DocumentsProvider can hand back arbitrary display names, so [safeChild] is
  * the gate that rejects any name resolving outside the staging dir. These are
- * pure tests over real temp dirs (no Android runtime), reaching the private
- * method by reflection so the canonical-path logic is exercised directly rather
+ * pure tests over real temp dirs (no Android runtime), calling the
+ * function directly so the canonical-path logic is exercised directly rather
  * than through a live provider.
  */
 class LocalStagingSafeChildTest {
 
-    private val staging = LocalStaging(
-        mockk<Context>(relaxed = true),
-        object : app.lusk.virga.core.common.dispatchers.DispatcherProvider {
-            override val main = kotlinx.coroutines.Dispatchers.Unconfined
-            override val default = kotlinx.coroutines.Dispatchers.IO
-            override val io = kotlinx.coroutines.Dispatchers.IO
-        },
-    )
-
-    private val safeChild = LocalStaging::class.java
-        .getDeclaredMethod("safeChild", File::class.java, String::class.java)
-        .apply { isAccessible = true }
-
     private fun safeChild(dest: File, name: String?): File? =
-        safeChild.invoke(staging, dest, name) as File?
+        app.lusk.virga.sync.safeChild(dest, name)
 
     // --- legitimate children are accepted -----------------------------------
 

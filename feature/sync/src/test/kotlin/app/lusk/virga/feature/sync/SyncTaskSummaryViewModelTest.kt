@@ -154,13 +154,15 @@ class SyncTaskSummaryViewModelTest {
     }
 
     @Test
-    fun cancelSync_afterLoad_cancelsLoadedId() {
+    fun cancelSync_afterLoad_cancelsRunOfLoadedIdAndKeepsSchedule() = runTest(mainDispatcher.dispatcher) {
         val vm = viewModel()
 
         vm.load(id = 42L)
         vm.cancelSync()
+        advanceUntilIdle()
 
-        verify(exactly = 1) { scheduler.cancel(42L) }
+        coVerify(exactly = 1) { scheduler.cancelRun(42L) }
+        verify(exactly = 0) { scheduler.cancel(any()) }
     }
 
     // --- setEnabled saves + reschedules ------------------------------------

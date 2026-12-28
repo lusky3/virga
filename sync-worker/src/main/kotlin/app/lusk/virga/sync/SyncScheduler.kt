@@ -46,6 +46,9 @@ class SyncScheduler @Inject constructor(
 ) {
     private val workManager get() = WorkManager.getInstance(context)
 
+    /** Clock seam for tests that need to start a calendar run "at its due time". */
+    internal var nowMs: () -> Long = { System.currentTimeMillis() }
+
     /** Enqueues an immediate one-time sync of [taskId] with per-task backoff if available. */
     fun syncNow(taskId: Long) {
         syncNow(taskId, backoffSeconds = DEFAULT_BACKOFF_SECONDS, backoffExponential = true)
@@ -60,6 +63,7 @@ class SyncScheduler @Inject constructor(
     ) {
         val policy = if (backoffExponential) BackoffPolicy.EXPONENTIAL else BackoffPolicy.LINEAR
         val builder = OneTimeWorkRequestBuilder<SyncWorker>()
+            .addTag(taskTag(taskId))
             .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to taskId, SyncWorker.KEY_MANUAL to true))
             .setBackoffCriteria(policy, backoffSeconds, TimeUnit.SECONDS)
         tags.forEach { builder.addTag(it) }
@@ -126,69 +130,89 @@ class SyncScheduler @Inject constructor(
     /**
      * (Re)registers the schedule for a task, or cancels it if manual/disabled.
      * A calendar schedule (specific weekdays + time) takes precedence over a
-     * plain interval. Calendar runs are one-shots re-enqueued after each run by
-     * [SyncWorker], since WorkManager periodic work can't target a time-of-day.
+     * plain interval. Calendar runs are one-shots; [SyncWorker] arms the next one when
+     * a run starts, since WorkManager periodic work can't target a time-of-day.
      */
     suspend fun schedule(task: SyncTask) {
         val interval = task.intervalMinutes
         when {
             !task.enabled -> cancel(task.id)
             task.scheduleDaysMask != 0 -> scheduleCalendar(task)
-            interval != null -> schedulePeriodic(task, interval)
+            interval != null -> schedulePeriodic(task, interval, afterCancel = false)
             else -> cancel(task.id)
         }
     }
 
-    private fun schedulePeriodic(task: SyncTask, interval: Int) {
+    /**
+     * [afterCancel] is true when the previous periodic work was just cancelled to stop
+     * a run. Newly registered periodic work runs at once unless it has an initial
+     * delay, so that case waits one full interval instead of restarting immediately.
+     */
+    private fun schedulePeriodic(task: SyncTask, interval: Int, afterCancel: Boolean) {
+        // A task switched from a calendar to an interval must not keep its old occurrence.
+        workManager.cancelStaleOccurrences(task.id, keepKey = null)
         val effectiveMinutes = interval.coerceAtLeast(MIN_INTERVAL_MINUTES)
         val policy = if (task.backoffExponential) BackoffPolicy.EXPONENTIAL else BackoffPolicy.LINEAR
         val request = PeriodicWorkRequestBuilder<SyncWorker>(
             effectiveMinutes.toLong(), TimeUnit.MINUTES,
         )
+            .addTag(taskTag(task.id))
+            .apply { if (afterCancel) setInitialDelay(effectiveMinutes.toLong(), TimeUnit.MINUTES) }
             .setConstraints(task.toConstraints())
             .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to task.id))
             .setBackoffCriteria(policy, task.backoffSeconds, TimeUnit.SECONDS)
             .build()
         workManager.enqueueUniquePeriodicWork(
             uniqueName(task.id),
-            ExistingPeriodicWorkPolicy.UPDATE,
+            // The cancelled run's work is finished, so re-enqueue it outright; UPDATE
+            // keeps the existing timing and is the right choice for plain re-registers.
+            if (afterCancel) ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE else ExistingPeriodicWorkPolicy.UPDATE,
             request,
         )
     }
 
     /**
-     * Enqueues the next calendar occurrence as a one-shot, shifting it past the
-     * quiet-hours blackout window if quiet hours are enabled. [SyncWorker] calls
-     * [schedule] again after the run to queue the following occurrence.
+     * Arms the next calendar occurrence as a one-shot with its own unique name (task id
+     * plus due time and constraints) and enqueues it with KEEP, so calling this any
+     * number of times (worker start, heartbeat, boot, edits) is harmless. Other
+     * not-yet-started occurrences of the task are cancelled, so an edit moves the
+     * schedule instead of adding to it. Nothing here touches a running sync, and
+     * occurrences are never dependents of each other, so a failed run can't end the
+     * schedule. The occurrence is shifted past the quiet-hours blackout if enabled.
      */
     private suspend fun scheduleCalendar(task: SyncTask) {
-        val now = System.currentTimeMillis()
+        val now = nowMs()
         val zone = ZoneId.systemDefault()
         val rawNextMs = computeNextCalendarMs(task, now, zone)
-        if (rawNextMs <= now) {
-            cancel(task.id)
-            return
-        }
+        if (rawNextMs <= now) return
         val nextMs = applyQuietHours(rawNextMs, zone)
         val calPolicy = if (task.backoffExponential) BackoffPolicy.EXPONENTIAL else BackoffPolicy.LINEAR
+        val constraints = task.toConstraints()
+        // The key includes the settings baked into the request, so editing them (not
+        // just the time) replaces the queued occurrence rather than keeping a stale one.
+        val key = "$nextMs-${task.wifiOnly}-${task.requiresCharging}-${calPolicy.ordinal}-${task.backoffSeconds}"
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setInitialDelay(nextMs - now, TimeUnit.MILLISECONDS)
-            .setConstraints(task.toConstraints())
+            .setConstraints(constraints)
+            .addTag(taskTag(task.id))
+            .addTag(calendarTag(task.id))
+            .addTag(occurrenceTag(key))
             .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to task.id))
             .setBackoffCriteria(calPolicy, task.backoffSeconds, TimeUnit.SECONDS)
             .build()
-        workManager.enqueueUniqueWork(
-            uniqueName(task.id),
-            // APPEND_OR_REPLACE, not REPLACE: a still-running calendar worker
-            // re-enqueues its own next occurrence under THIS same unique name.
-            // REPLACE would cancel the running worker before it can finalize
-            // history / write back staged downloads / post its result, and a
-            // watchdog heartbeat re-running scheduleCalendar would do the same to
-            // any in-flight calendar sync. APPEND queues the next run behind the
-            // current one; if none is running it behaves like a fresh enqueue.
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
-            request,
-        )
+        workManager.enqueueUniqueWork(occurrenceName(task.id, key), ExistingWorkPolicy.KEEP, request)
+        workManager.cancelStaleOccurrences(task.id, keepKey = key)
+        // A task switched from an interval to a calendar must not keep its periodic work.
+        // Skipped while that work is running so rescheduling never interrupts a sync.
+        dropPeriodicUnlessRunning(task.id)
+    }
+
+    private fun dropPeriodicUnlessRunning(taskId: Long) {
+        val infos = workManager.getWorkInfosForUniqueWork(uniqueName(taskId)).get()
+        val periodic = infos.filter { it.periodicityInfo != null && !it.state.isFinished }
+        if (periodic.none { it.state == androidx.work.WorkInfo.State.RUNNING }) {
+            periodic.forEach { workManager.cancelWorkById(it.id) }
+        }
     }
 
     private fun computeNextCalendarMs(task: SyncTask, now: Long, zone: ZoneId): Long =
@@ -214,37 +238,51 @@ class SyncScheduler @Inject constructor(
         )
     }
 
+    /**
+     * Removes every trace of [taskId]'s work: its schedule (periodic and calendar
+     * occurrences), any queued or running manual sync. Used when a task is disabled or
+     * deleted. To stop a run but keep the schedule, use [cancelRun].
+     */
     fun cancel(taskId: Long) {
-        // Cancel BOTH unique-work names: the scheduled/periodic one and the
-        // immediate "_now" one from syncNow(). A running sync is usually the
-        // manual "_now" job, so cancelling only the bare name would leave it
-        // running (the notification Cancel action + in-app cancel both rely on this).
         workManager.cancelUniqueWork(uniqueName(taskId))
         workManager.cancelUniqueWork(uniqueName(taskId) + "_now")
+        workManager.cancelAllWorkByTag(taskTag(taskId))
     }
 
     /**
-     * Re-registers every scheduled task — used after device reboot and by the
-     * watchdog heartbeat (every ~15 min). Skips any task whose unique work is
-     * currently RUNNING: re-registering a calendar task mid-run would re-enqueue
-     * it (APPEND_OR_REPLACE) or, for a heartbeat firing repeatedly, churn the
-     * schedule under an in-flight sync. Reboot can't have a RUNNING worker, so
-     * the skip is a no-op there.
+     * Stops the run of [taskId] that is in progress, scheduled or manual, and keeps
+     * its schedule. A calendar's next occurrence is its own work and is untouched.
+     * Cancelling a periodic run ends that periodic work, so it is registered again
+     * with a full-interval delay; otherwise it would restart straight away.
      */
-    suspend fun rescheduleAll() {
-        taskRepository.scheduledTasks().forEach { task ->
-            if (!isRunning(task.id)) schedule(task)
+    suspend fun cancelRun(taskId: Long) {
+        workManager.cancelUniqueWork(uniqueName(taskId) + "_now")
+        val running = workManager.runningWorkFor(taskId)
+        running.forEach { workManager.cancelWorkById(it.id) }
+        val task = taskRepository.getTask(taskId)?.takeIf { it.enabled } ?: return
+        val interval = task.intervalMinutes
+        when {
+            task.scheduleDaysMask != 0 -> scheduleCalendar(task)
+            interval != null && running.any { it.periodicityInfo != null } ->
+                schedulePeriodic(task, interval, afterCancel = true)
         }
     }
 
-    /** True if either the scheduled or the "_now" unique work for [taskId] is RUNNING. */
-    private fun isRunning(taskId: Long): Boolean {
-        val names = listOf(uniqueName(taskId), uniqueName(taskId) + "_now")
-        return names.any { name ->
-            runCatching {
-                workManager.getWorkInfosForUniqueWork(name).get()
-                    .any { it.state == androidx.work.WorkInfo.State.RUNNING }
-            }.getOrDefault(false)
+    /** Stops every run in progress, scheduled or manual, and keeps all schedules. */
+    suspend fun cancelAllRuns() {
+        taskRepository.tasks.first().forEach { cancelRun(it.id) }
+    }
+
+    /**
+     * Brings every scheduled task's work back to the state its settings describe: used
+     * after reboot, on app start and by the watchdog heartbeat. Missing schedules are
+     * restored, calendar work left by the old scheme is removed, and the rest is a
+     * no-op (KEEP / UPDATE). Safe while a sync runs: it never stops one.
+     */
+    suspend fun rescheduleAll() {
+        taskRepository.scheduledTasks().forEach { task ->
+            workManager.purgeLegacyCalendarWork(task.id, calendarTask = task.scheduleDaysMask != 0)
+            schedule(task)
         }
     }
 

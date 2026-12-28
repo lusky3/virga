@@ -32,6 +32,9 @@ jobs:
     # PRs don't receive the secrets — the steps below degrade gracefully and the
     # build falls back to AGP's default debug keystore.
     environment: dev
+    permissions:
+      contents: read
+      id-token: write # Exchanged for a short-lived SonarQube Cloud token
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -195,16 +198,27 @@ jobs:
           files: build/reports/kover/report.xml
           fail_ci_if_error: false
 
+      - name: Authenticate to SonarQube Cloud (OIDC)
+        # Fork PRs get no OIDC token. Advisory, like the analysis itself.
+        id: sonar-auth
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        # The pinned commit SHA is mistaken for an API key.
+        # nosemgrep: generic.secrets.security.detected-sonarqube-docs-api-key.detected-sonarqube-docs-api-key
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          # Hand the token to the analysis step only, not to every later step.
+          export-env: false
+
       - name: SonarCloud analysis
         # Reuses the already-compiled classes + the Kover XML (path configured in
         # the root build.gradle.kts). Skipped when no token (e.g. fork PRs).
-        # Advisory: an expired token or a SonarCloud outage must not fail the build or
+        # Advisory: a failed scan or a SonarCloud outage must not fail the build or
         # skip the Snyk scan and APK upload below. The step still shows as failed.
-        if: ${{ env.HAS_SONAR == 'true' }}
+        if: steps.sonar-auth.outcome == 'success'
         continue-on-error: true
         env:
-          HAS_SONAR: ${{ secrets.SONAR_TOKEN != '' }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
         run: ./gradlew sonar --info
 
       - name: Snyk dependency scan

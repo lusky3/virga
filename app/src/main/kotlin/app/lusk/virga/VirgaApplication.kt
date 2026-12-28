@@ -8,6 +8,8 @@ import app.lusk.virga.core.data.SyncHistoryRepository
 import app.lusk.virga.core.datastore.PreferencesRepository
 import app.lusk.virga.core.rclone.RcloneEngine
 import app.lusk.virga.notification.NotificationChannels
+import app.lusk.virga.sync.LocalStaging
+import app.lusk.virga.sync.SyncScheduler
 import app.lusk.virga.sync.WatchdogController
 import app.lusk.virga.telemetry.CrashReporter
 import dagger.hilt.android.HiltAndroidApp
@@ -29,6 +31,8 @@ class VirgaApplication : Application(), Configuration.Provider {
     @Inject lateinit var watchdog: WatchdogController
     @Inject lateinit var rcloneEngine: RcloneEngine
     @Inject lateinit var crashReporter: CrashReporter
+    @Inject lateinit var syncScheduler: SyncScheduler
+    @Inject lateinit var localStaging: LocalStaging
 
     // Captured at Application construction (before any worker can run) so reconcile
     // only fails runs that were already in flight before this process started.
@@ -59,6 +63,14 @@ class VirgaApplication : Application(), Configuration.Provider {
             // delete a config in active use. The next daemon start re-decrypts anyway.
             runCatching { rcloneEngine.cleanupStaleConfigIfIdle() }
                 .onFailure { Log.w(TAG, "Failed to clean stale decrypted config on startup", it) }
+            // Temporary copies of picked folders left by a run that died with its process.
+            // Dirs touched since this process started belong to a live run and are kept.
+            runCatching { localStaging.sweepStale(processStartMs) }
+                .onFailure { Log.w(TAG, "Failed to sweep stale staging dirs on startup", it) }
+            // Restore any schedule that was lost (including under the old version) and drop
+            // leftover calendar work queued by the old scheme. Never stops a running sync.
+            runCatching { syncScheduler.rescheduleAll() }
+                .onFailure { Log.w(TAG, "Failed to restore sync schedules on startup", it) }
             val retentionDays = runCatching {
                 preferences.preferences.first().runRetentionDays
             }.getOrDefault(0)

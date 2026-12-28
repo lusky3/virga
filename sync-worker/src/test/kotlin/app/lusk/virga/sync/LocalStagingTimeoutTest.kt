@@ -60,7 +60,10 @@ class LocalStagingTimeoutTest {
             timeoutMs = 50L,
         )
         assertThat(outcome).isEqualTo(LocalStaging.CopyOutcome.TIMEOUT)
-        assertThat(closed.get()).isTrue() // outer coroutine closed the wedged stream
+        // The watcher closes the wedged stream from another thread, shortly after returning.
+        val deadline = System.currentTimeMillis() + 2_000
+        while (!closed.get() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertThat(closed.get()).isTrue()
         assertThat(dest.exists()).isFalse() // partial output removed so it can't be uploaded
     }
 
@@ -88,6 +91,84 @@ class LocalStagingTimeoutTest {
         )
         assertThat(outcome).isEqualTo(LocalStaging.CopyOutcome.COPIED)
         assertThat(dest.readText()).isEqualTo("hello")
+    }
+
+    /** A read that blocks forever and ignores close(), released only at the end of the test. */
+    private class UnstoppableStream(val release: java.util.concurrent.CountDownLatch) : InputStream() {
+        override fun read(): Int {
+            while (true) {
+                try { release.await(); return -1 } catch (_: InterruptedException) { /* ignore */ }
+            }
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = read()
+        override fun close() { /* ignored */ }
+    }
+
+    /** Serves [chunks] chunks of 1 KiB, sleeping [delayMs] before each. */
+    private class SlowStream(var chunks: Int, val delayMs: Long) : InputStream() {
+        override fun read(): Int = throw UnsupportedOperationException()
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (chunks == 0) return -1
+            Thread.sleep(delayMs)
+            chunks--
+            java.util.Arrays.fill(b, off, off + 1024, 7)
+            return 1024
+        }
+    }
+
+    @Test
+    fun `a read that never returns and ignores close does not hang the copy`() = runBlocking {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val dest = File(context.cacheDir, "wedged.bin")
+        try {
+            val outcome = kotlinx.coroutines.withTimeout(5_000) {
+                staging.copyDocumentToFileTimedForTest(UnstoppableStream(release), dest, 100L)
+            }
+            assertThat(outcome).isEqualTo(LocalStaging.CopyOutcome.TIMEOUT)
+        } finally {
+            release.countDown()
+        }
+        Thread.sleep(200)
+        assertThat(dest.exists()).isFalse()
+    }
+
+    @Test
+    fun `a slow file that keeps making progress is copied even if it outlasts the timeout`() = runBlocking {
+        val dest = File(context.cacheDir, "slow.bin")
+        // 12 chunks x 50 ms = ~600 ms in total, against a 200 ms no-progress limit.
+        val outcome = staging.copyDocumentToFileTimedForTest(SlowStream(12, 50L), dest, 200L)
+        assertThat(outcome).isEqualTo(LocalStaging.CopyOutcome.COPIED)
+        assertThat(dest.length()).isEqualTo(12L * 1024)
+    }
+
+    @Test
+    fun `CopyTally records the failed file with its path`() {
+        val tally = LocalStaging.CopyTally()
+        tally.record(LocalStaging.CopyOutcome.ERROR, "DCIM/a.jpg")
+        tally.record(LocalStaging.CopyOutcome.TIMEOUT, "DCIM/b.mov")
+        assertThat(tally.failures.map { it.path }).containsExactly("DCIM/a.jpg", "DCIM/b.mov").inOrder()
+        assertThat(tally.errors).isEqualTo(2)
+    }
+
+    @Test
+    fun `cleanupRun removes only that run's stage dirs`() = runBlocking {
+        val root = File(context.cacheDir, "saf-stage")
+        val mine = File(root, "abc-12").apply { mkdirs() }
+        val other = File(root, "abc-112").apply { mkdirs() }
+        staging.cleanupRun(12)
+        assertThat(mine.exists()).isFalse()
+        assertThat(other.exists()).isTrue()
+    }
+
+    @Test
+    fun `sweepStale removes old stage dirs but not ones from this process or in use`() = runBlocking {
+        val root = File(context.cacheDir, "saf-stage")
+        val old = File(root, "old-1").apply { mkdirs(); setLastModified(1_000L) }
+        val fresh = File(root, "fresh-2").apply { mkdirs() }
+        val removed = staging.sweepStale(processStartMs = System.currentTimeMillis() - 60_000)
+        assertThat(removed).isEqualTo(1)
+        assertThat(old.exists()).isFalse()
+        assertThat(fresh.exists()).isTrue() // modified after the cutoff: a run of this process
     }
 
     @Test

@@ -573,6 +573,26 @@ class SyncTasksViewModelTest {
         job.cancel()
     }
 
+    // --- cancel run / cancel all keep the schedule --------------------------
+
+    @Test
+    fun cancelSync_cancelsRunOnly() = runTest(mainDispatcher.dispatcher) {
+        viewModel().cancelSync(9L)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { scheduler.cancelRun(9L) }
+        verify(exactly = 0) { scheduler.cancel(any()) }
+    }
+
+    @Test
+    fun cancelAllRuns_delegatesToScheduler() = runTest(mainDispatcher.dispatcher) {
+        viewModel().cancelAllRuns()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { scheduler.cancelAllRuns() }
+        coVerify(exactly = 0) { scheduler.syncAllEnabled() }
+    }
+
     // --- syncAllEnabled -----------------------------------------------------
 
     @Test
