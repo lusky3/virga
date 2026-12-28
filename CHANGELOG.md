@@ -22,6 +22,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Setup on the Google Play version no longer shows a "Storage access not yet granted" page for
+  all-files access it never asks for, and the battery page now explains the settings list that
+  version really opens.
+- On every permission page in setup the button says what it does (for example "Open battery
+  settings"), and a "Continue without" button lets you move on without granting.
+
 - Adding Google Drive, OneDrive, and Dropbox accounts now works without built-in
   OAuth client IDs (including on F-Droid builds) by routing to rclone sign-in
   with optional custom client credentials, and custom OAuth keys can be entered

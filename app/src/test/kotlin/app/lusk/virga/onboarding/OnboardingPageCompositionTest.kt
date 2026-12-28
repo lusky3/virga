@@ -78,15 +78,21 @@ private fun ComposeContentTestRule.setOnboarding(
 }
 
 /**
- * Advances through one permission page. Each requires two taps: one to fire the
- * intent (Robolectric no-ops it) and mark the page, one to advance the pager.
+ * Advances through one permission page by declining it.
  */
 private fun ComposeContentTestRule.advanceThroughPermissionPage() {
-    onNodeWithText("Next").performClick()
+    // Declining is always possible: "Continue without" moves on without launching
+    // any system page (the permission is never granted under Robolectric).
+    onNodeWithText("Continue without").performClick()
     waitForIdle()
-    // Second tap: intent already fired, now advances.
-    onNodeWithText("Next").performClick()
-    waitForIdle()
+}
+
+/**
+ * The storage page exists only where all-files access can be requested
+ * (SDCARD_ACCESS_AVAILABLE: github/fdroid). On Play there is nothing to advance.
+ */
+private fun ComposeContentTestRule.advanceStorageIfPresent() {
+    if (app.lusk.virga.BuildConfig.SDCARD_ACCESS_AVAILABLE) advanceThroughPermissionPage()
 }
 
 /** Advances a single ordinary (non-permission) page with one Next tap. */
@@ -115,10 +121,10 @@ private fun ComposeContentTestRule.advanceCrashConsentIfPresent() {
  *  - API 28 (pre-TIRAMISU): 4 pages: welcome → storage → battery → first-remote.
  *
  * Navigation strategy for permission pages:
- *   On each unsatisfied permission page the first "Next" tap launches the system
- *   permission request (Robolectric no-ops it) and marks the page; the second tap
- *   advances the pager. So reaching the final page from welcome costs:
- *     1 tap (welcome) + 2 taps (storage) + 2 taps (battery) [+ 2 taps (notif)] = N taps.
+ *   On each unsatisfied permission page the primary button names its action ("Open
+ *   ... settings") and a "Continue without" button moves on. Tests decline, so reaching
+ *   the final page from welcome costs 1 tap (welcome) + 1 tap per permission page
+ *   (storage only where SDCARD_ACCESS_AVAILABLE, battery, notif on API 33+).
  *
  * [ShadowEnvNoManagerOnboarding] prevents the AIOOBE that Robolectric throws when
  * `isExternalStorageManager()` is called on API 30+.
@@ -137,14 +143,14 @@ class OnboardingPageCompositionTest {
     fun `should display notifications rationale title on API 34 after advancing to notif page`() {
         composeRule.setOnboarding()
 
-        // welcome(0) → storage(1): one tap (welcome is not a permission page)
+        // welcome → next page: one tap (welcome is not a permission page)
         composeRule.advancePage()
-        // storage(1) → battery(2): two taps
-        composeRule.advanceThroughPermissionPage()
-        // battery(2) → notif(3): two taps
+        // storage → battery: one tap (the storage page is absent on Play)
+        composeRule.advanceStorageIfPresent()
+        // battery → notif: one tap
         composeRule.advanceThroughPermissionPage()
 
-        // Page 3 on API 34 is the notifications page.
+        // The page after battery on API 34 is the notifications page.
         composeRule.onNodeWithText("Stay informed").assertIsDisplayed()
     }
 
@@ -156,7 +162,7 @@ class OnboardingPageCompositionTest {
         // Navigate to final page: welcome→storage (1), storage→battery (2), battery→notif (2),
         // notif→first-remote (2) = 7 taps total.
         composeRule.advancePage()
-        composeRule.advanceThroughPermissionPage()
+        composeRule.advanceStorageIfPresent()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceCrashConsentIfPresent()
@@ -175,7 +181,7 @@ class OnboardingPageCompositionTest {
         // Advance all the way through the pager on API 28:
         // welcome→storage (1), storage→battery (2), battery→first-remote (2) = 5 taps.
         composeRule.advancePage()
-        composeRule.advanceThroughPermissionPage()
+        composeRule.advanceStorageIfPresent()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceCrashConsentIfPresent()
 
@@ -191,7 +197,7 @@ class OnboardingPageCompositionTest {
         composeRule.setOnboarding()
 
         composeRule.advancePage()
-        composeRule.advanceThroughPermissionPage()
+        composeRule.advanceStorageIfPresent()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceCrashConsentIfPresent()
 
@@ -210,7 +216,7 @@ class OnboardingPageCompositionTest {
 
         // Navigate to final page (page 4 on API 34).
         composeRule.advancePage()
-        composeRule.advanceThroughPermissionPage()
+        composeRule.advanceStorageIfPresent()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceCrashConsentIfPresent()
@@ -230,7 +236,7 @@ class OnboardingPageCompositionTest {
 
         // Navigate to final page (page 4 on API 34).
         composeRule.advancePage()
-        composeRule.advanceThroughPermissionPage()
+        composeRule.advanceStorageIfPresent()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceCrashConsentIfPresent()
@@ -252,7 +258,7 @@ class OnboardingPageCompositionTest {
 
         // Navigate to final page (page 3 on API 28).
         composeRule.advancePage()
-        composeRule.advanceThroughPermissionPage()
+        composeRule.advanceStorageIfPresent()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceCrashConsentIfPresent()
 
@@ -271,7 +277,7 @@ class OnboardingPageCompositionTest {
 
         // Navigate to final page (page 3 on API 28).
         composeRule.advancePage()
-        composeRule.advanceThroughPermissionPage()
+        composeRule.advanceStorageIfPresent()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceCrashConsentIfPresent()
 
@@ -310,7 +316,7 @@ class OnboardingPageCompositionTest {
 
         // welcome→storage (1), storage→battery (2), battery→notif (2), notif→consent (2).
         composeRule.advancePage()
-        composeRule.advanceThroughPermissionPage()
+        composeRule.advanceStorageIfPresent()
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceThroughPermissionPage()
 
@@ -323,5 +329,37 @@ class OnboardingPageCompositionTest {
         toggle.performClick()
         composeRule.waitForIdle()
         toggle.assertIsOn()
+    }
+
+    // ── Permission pages say what they do and can be declined ───────────────────
+
+    @Test
+    @Config(sdk = [34], shadows = [ShadowEnvNoManagerOnboarding::class])
+    fun `storage page exists only where all-files access is available`() {
+        composeRule.setOnboarding()
+        composeRule.advancePage()
+
+        if (app.lusk.virga.BuildConfig.SDCARD_ACCESS_AVAILABLE) {
+            composeRule.onNodeWithText("Storage access").assertIsDisplayed()
+            composeRule.onNodeWithText("Open storage settings").assertIsDisplayed()
+        } else {
+            // Play: no storage page, no "not yet granted" status; battery comes first.
+            composeRule.onNodeWithText("Storage access").assertDoesNotExist()
+            composeRule.onNodeWithText("Storage access not yet granted.").assertDoesNotExist()
+            composeRule.onNodeWithText("Keep syncing in the background").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Config(sdk = [34], shadows = [ShadowEnvNoManagerOnboarding::class])
+    fun `battery page button says what it does and can be declined`() {
+        composeRule.setOnboarding()
+        composeRule.advancePage()
+        composeRule.advanceStorageIfPresent()
+
+        composeRule.onNodeWithText("Keep syncing in the background").assertIsDisplayed()
+        composeRule.onNodeWithText("Open battery settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Continue without").assertIsDisplayed()
+        composeRule.onNodeWithText("Next").assertDoesNotExist()
     }
 }
