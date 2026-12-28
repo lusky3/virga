@@ -36,6 +36,7 @@ class SyncSchedulerTest {
     private val dao: SyncTaskDao = mockk(relaxed = true)
     private lateinit var repository: SyncTaskRepository
     private lateinit var scheduler: SyncScheduler
+    private var blockWorkers = false
     private val preferencesRepository: PreferencesRepository = mockk {
         every { preferences } returns flowOf(AppPreferences())
     }
@@ -45,7 +46,17 @@ class SyncSchedulerTest {
         context = RuntimeEnvironment.getApplication()
         WorkManagerTestInitHelper.initializeTestWorkManager(
             context,
-            Configuration.Builder().setMinimumLoggingLevel(Log.DEBUG).build(),
+            Configuration.Builder()
+                .setMinimumLoggingLevel(Log.DEBUG)
+                .setWorkerFactory(object : androidx.work.WorkerFactory() {
+                    override fun createWorker(
+                        appContext: Context,
+                        workerClassName: String,
+                        workerParameters: androidx.work.WorkerParameters,
+                    ): androidx.work.ListenableWorker? =
+                        if (blockWorkers) BlockingWorker(appContext, workerParameters) else null
+                })
+                .build(),
         )
         workManager = WorkManager.getInstance(context)
         coEvery { dao.observeAll() } returns flowOf(emptyList())
@@ -339,7 +350,7 @@ class SyncSchedulerTest {
 
         runBlocking { scheduler.schedule(task) }
 
-        val infos = workManager.getWorkInfosForUniqueWork("sync_task_60").get()
+        val infos = workManager.getWorkInfosByTag("cal:60").get()
         assertThat(infos).hasSize(1)
     }
 
@@ -353,7 +364,7 @@ class SyncSchedulerTest {
 
         runBlocking { scheduler.schedule(task) }
 
-        val infos = workManager.getWorkInfosForUniqueWork("sync_task_61").get()
+        val infos = workManager.getWorkInfosByTag("cal:61").get()
         assertThat(infos).hasSize(1)
     }
 
@@ -372,22 +383,171 @@ class SyncSchedulerTest {
         throw AssertionError("Work $id never reached $state: ${workManager.getWorkInfoById(id).get().state}")
     }
 
+    private fun driver() = WorkManagerTestInitHelper.getTestDriver(context)!!
+
+    private fun alive() = allSyncWork().filter { !it.state.isFinished }
+
+    private fun stubTask(task: SyncTask) {
+        coEvery { dao.getById(task.id) } returns SyncTaskEntity(
+            id = task.id, name = task.name, sourcePath = task.sourcePath, remoteName = task.remoteName,
+            remotePath = task.remotePath, direction = task.direction, intervalMinutes = task.intervalMinutes,
+            scheduleDaysMask = task.scheduleDaysMask, scheduleHour = task.scheduleHour,
+            scheduleMinute = task.scheduleMinute,
+        )
+    }
+
     @Test
-    fun calendarRunFailure_doesNotFailTheNextOccurrence() {
-        // Two calendar occurrences exist for the task (the settings were edited from
-        // 02:00 to 03:00). The earlier one runs and FAILS (no Hilt in a unit test, so the
-        // worker cannot be built). Its failure must not take the other one with it.
-        runBlocking { scheduler.schedule(calendarTask(id = 90, daysMask = 0x7F, hour = 2, minute = 0)) }
+    fun calendarRunStartedAtDueTime_failure_leavesNextOccurrenceQueued() {
+        // The faithful case: the run arms the next occurrence while it is running (the
+        // clock is at its due time), then fails. The next one must not be its dependent.
+        val task = calendarTask(id = 91, daysMask = 0x7F, hour = 2, minute = 0)
+        runBlocking { scheduler.schedule(task) }
+        val running = allSyncWork().single()
+        scheduler.nowMs = { System.currentTimeMillis() + running.initialDelayMillis + 1_000 }
+        runBlocking { scheduler.schedule(task) }
+        assertThat(alive()).hasSize(2)
+
+        driver().setInitialDelayMet(running.id)
+        awaitState(running.id, WorkInfo.State.FAILED)
+
+        assertThat(alive().map { it.state }).containsExactly(WorkInfo.State.ENQUEUED)
+    }
+
+    @Test
+    fun calendarRunStartedAtDueTime_cancelledRun_leavesNextOccurrenceQueued() {
+        blockWorkers = true
+        val task = calendarTask(id = 92, daysMask = 0x7F, hour = 2, minute = 0)
+        runBlocking { scheduler.schedule(task) }
+        val running = allSyncWork().single()
+        driver().setInitialDelayMet(running.id)
+        awaitState(running.id, WorkInfo.State.RUNNING)
+        scheduler.nowMs = { System.currentTimeMillis() + running.initialDelayMillis + 1_000 }
+        runBlocking { scheduler.schedule(task) }
+        stubTask(task)
+
+        runBlocking { scheduler.cancelRun(92) }
+
+        awaitState(running.id, WorkInfo.State.CANCELLED)
+        assertThat(alive().map { it.state }).containsExactly(WorkInfo.State.ENQUEUED)
+    }
+
+    @Test
+    fun calendar_repeatedScheduling_keepsExactlyOneOccurrence() {
+        // Retries, watchdog heartbeats and app starts all call schedule() again.
+        val task = calendarTask(id = 93, daysMask = 0x7F, hour = 2, minute = 0)
+
+        repeat(5) { runBlocking { scheduler.schedule(task) } }
+        runBlocking { scheduler.rescheduleAll() }
+
+        assertThat(alive()).hasSize(1)
+    }
+
+    @Test
+    fun calendar_edit_movesTheOccurrenceInsteadOfAddingOne() {
+        runBlocking { scheduler.schedule(calendarTask(id = 94, daysMask = 0x7F, hour = 2, minute = 0)) }
+        val old = allSyncWork().single().id
+
+        runBlocking { scheduler.schedule(calendarTask(id = 94, daysMask = 0x7F, hour = 3, minute = 0)) }
+
+        assertThat(alive()).hasSize(1)
+        assertThat(alive().single().id).isNotEqualTo(old)
+        assertThat(workManager.getWorkInfoById(old).get().state).isEqualTo(WorkInfo.State.CANCELLED)
+    }
+
+    @Test
+    fun calendar_edit_whileRunning_doesNotInterruptTheRun() {
+        blockWorkers = true
+        runBlocking { scheduler.schedule(calendarTask(id = 95, daysMask = 0x7F, hour = 2, minute = 0)) }
+        val running = allSyncWork().single()
+        driver().setInitialDelayMet(running.id)
+        awaitState(running.id, WorkInfo.State.RUNNING)
+
+        runBlocking { scheduler.schedule(calendarTask(id = 95, daysMask = 0x7F, hour = 3, minute = 0)) }
+
+        assertThat(workManager.getWorkInfoById(running.id).get().state).isEqualTo(WorkInfo.State.RUNNING)
+        assertThat(alive()).hasSize(2)
+    }
+
+    @Test
+    fun cancelRun_manualRun_keepsCalendarSchedule() {
+        val task = calendarTask(id = 97, daysMask = 0x7F, hour = 2, minute = 0)
+        runBlocking { scheduler.schedule(task) }
+        scheduler.syncNow(97)
+        stubTask(task)
+
+        runBlocking { scheduler.cancelRun(97) }
+
+        assertThat(workManager.getWorkInfosForUniqueWork("sync_task_97_now").get().map { it.state })
+            .containsExactly(WorkInfo.State.CANCELLED)
+        assertThat(workManager.getWorkInfosByTag("cal:97").get().map { it.state })
+            .containsExactly(WorkInfo.State.ENQUEUED)
+    }
+
+    @Test
+    fun cancelRun_runningPeriodicRun_reRegistersWithAFullIntervalDelay() {
+        blockWorkers = true
+        val task = task(id = 98, intervalMinutes = 60)
+        stubTask(task)
+        runBlocking { scheduler.schedule(task) }
         val first = allSyncWork().single().id
-        runBlocking { scheduler.schedule(calendarTask(id = 90, daysMask = 0x7F, hour = 3, minute = 0)) }
+        driver().setAllConstraintsMet(first)
+        awaitState(first, WorkInfo.State.RUNNING)
 
-        val driver = androidx.work.testing.WorkManagerTestInitHelper.getTestDriver(context)!!
-        driver.setInitialDelayMet(first)
-        awaitState(first, WorkInfo.State.FAILED)
+        runBlocking { scheduler.cancelRun(98) }
 
-        val alive = allSyncWork().filter { !it.state.isFinished }
-        assertThat(alive).hasSize(1)
-        assertThat(alive.single().state).isEqualTo(WorkInfo.State.ENQUEUED)
+        awaitState(first, WorkInfo.State.CANCELLED)
+        val next = alive().single()
+        assertThat(next.state).isEqualTo(WorkInfo.State.ENQUEUED)
+        assertThat(next.periodicityInfo).isNotNull()
+        assertThat(next.initialDelayMillis).isAtLeast(60L * 60 * 1000)
+    }
+
+    @Test
+    fun cancel_removesScheduleAndRuns() {
+        val task = calendarTask(id = 99, daysMask = 0x7F, hour = 2, minute = 0)
+        runBlocking { scheduler.schedule(task) }
+        scheduler.syncNow(99)
+
+        scheduler.cancel(99)
+
+        assertThat(alive()).isEmpty()
+    }
+
+    @Test
+    fun rescheduleAll_restoresLostCalendarScheduleAndDropsLegacyChain() {
+        val task = calendarTask(id = 100, daysMask = 0x7F, hour = 2, minute = 0)
+        // Old scheme: a one-shot under the bare name with a dependent behind it.
+        val legacy = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>()
+            .setInitialDelay(1, java.util.concurrent.TimeUnit.HOURS).build()
+        workManager.enqueueUniqueWork(
+            "sync_task_100", androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, legacy,
+        ).result.get()
+        val dependent = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>()
+            .setInitialDelay(2, java.util.concurrent.TimeUnit.HOURS).build()
+        workManager.enqueueUniqueWork(
+            "sync_task_100", androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, dependent,
+        ).result.get()
+        coEvery { dao.getScheduled() } returns listOf(
+            SyncTaskEntity(
+                id = 100, name = "t", sourcePath = "/s", remoteName = "r", remotePath = "/p",
+                direction = SyncDirection.UPLOAD, intervalMinutes = 0, scheduleDaysMask = 0x7F,
+                scheduleHour = task.scheduleHour, scheduleMinute = task.scheduleMinute,
+            ),
+        )
+
+        runBlocking { scheduler.rescheduleAll() }
+
+        assertThat(alive()).hasSize(1)
+        assertThat(alive().single().tags).contains("cal:100")
+    }
+
+    @Test
+    fun rescheduleAll_restoresMissingPeriodicSchedule() {
+        coEvery { dao.getScheduled() } returns listOf(scheduledEntity(id = 101, intervalMinutes = 60))
+
+        runBlocking { scheduler.rescheduleAll() }
+
+        assertThat(alive().single().periodicityInfo).isNotNull()
     }
 
     private fun calendarTask(id: Long, daysMask: Int, hour: Int, minute: Int) = SyncTask(
@@ -472,4 +632,15 @@ class SyncSchedulerTest {
         enabled = enabled,
         sortOrder = sortOrder,
     )
+}
+
+/** Stands in for SyncWorker: a run that stays RUNNING until it is cancelled. */
+private class BlockingWorker(
+    context: Context,
+    params: androidx.work.WorkerParameters,
+) : androidx.work.CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        kotlinx.coroutines.delay(Long.MAX_VALUE)
+        return Result.success()
+    }
 }

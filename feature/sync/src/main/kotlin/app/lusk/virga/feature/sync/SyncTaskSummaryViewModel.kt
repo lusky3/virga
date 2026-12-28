@@ -122,7 +122,7 @@ class SyncTaskSummaryViewModel @Inject constructor(
     }
 
     fun cancelSync() {
-        taskId.value?.let { scheduler.cancel(it) }
+        taskId.value?.let { id -> viewModelScope.launch { scheduler.cancelRun(id) } }
     }
 
     fun setEnabled(enabled: Boolean) = viewModelScope.launch {

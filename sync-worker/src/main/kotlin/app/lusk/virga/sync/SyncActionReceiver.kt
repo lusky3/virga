@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -24,7 +27,18 @@ class SyncActionReceiver : BroadcastReceiver() {
         if (taskId <= 0L) return
 
         when (intent.action) {
-            ACTION_CANCEL -> scheduler.cancel(taskId)
+            ACTION_CANCEL -> {
+                // Stop the run but keep the schedule; the receiver may be gone before
+                // the suspend call finishes, so hold it open with goAsync.
+                val pending = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        scheduler.cancelRun(taskId)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
             ACTION_RETRY  -> scheduler.syncNow(taskId)
             else          -> return
         }

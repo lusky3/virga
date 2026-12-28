@@ -65,17 +65,21 @@ open class SyncWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val taskId = inputData.getLong(KEY_TASK_ID, -1L)
         if (taskId <= 0) return Result.failure()
-        // A manual ("_now") run must never re-arm the calendar: the scheduled
-        // worker owns that cadence, so re-arming from a manual run would append a
-        // duplicate next occurrence (APPEND_OR_REPLACE) alongside the scheduled one.
+        // A manual ("_now") run never re-arms the calendar: only the scheduled worker owns it.
         val isManualRun = inputData.getBoolean(KEY_MANUAL, false)
         val task = taskRepository.getTask(taskId) ?: run {
             // The task was deleted (e.g. its remote was removed) but periodic work
-            // for it may still be scheduled. Cancel it so this zombie stops firing,
+            // for it may still be scheduled. Remove all its work so this zombie stops firing,
             // and succeed (a failure would just be retried).
             scheduler.cancel(taskId)
             return Result.success()
         }
+
+        // Arm the next calendar occurrence FIRST, before anything can skip, fail, be
+        // cancelled or lose the process: the next run must never depend on how this one
+        // ends. Occurrences are independent unique work and arming is idempotent (KEEP),
+        // so doing it while RUNNING is safe and never touches this run.
+        reenqueueCalendar(task, isManualRun)
 
         // Quiet-hours check: for SCHEDULED runs only, suppress the sync when the
         // current time falls inside the global blackout window. Manual "Sync now"
@@ -84,7 +88,6 @@ open class SyncWorker @AssistedInject constructor(
         // schedule is not lost. Return success so WorkManager doesn't retry/backoff.
         if (!isManualRun && isWithinQuietHours()) {
             Log.i(TAG, "Deferred for quiet hours: task $taskId — skipping sync, next occurrence re-queued.")
-            reenqueueCalendar(task, isManualRun)
             return Result.success()
         }
 
@@ -96,7 +99,6 @@ open class SyncWorker @AssistedInject constructor(
         // including manual — the cap is a safety limit, not a soft preference).
         if (metered && isMeteredCapReached()) {
             Log.i(TAG, "Skipped: monthly metered data cap reached for task $taskId")
-            reenqueueCalendar(task, isManualRun)
             return Result.success()
         }
 
@@ -128,7 +130,6 @@ open class SyncWorker @AssistedInject constructor(
             // gate, only the scheduled worker re-arms, so skipping is safe AND single.
             // (The residual TOCTOU race that lets both runs skip the actual sync is
             // accepted for now; the full DB-lease redesign is out of scope.)
-            reenqueueCalendar(task, isManualRun)
             return Result.success()
         }
 
@@ -438,13 +439,6 @@ open class SyncWorker @AssistedInject constructor(
             retryDecision(failure, runAttemptCount, task)
         }
 
-        // LAST statement: a calendar schedule runs as a one-shot, so queue the NEXT
-        // occurrence now that this run is fully finalized (regardless of outcome).
-        // Done after the result is determined and history is written so the
-        // re-enqueue (APPEND_OR_REPLACE) can't race this still-RUNNING worker and
-        // cancel its history/notification. Interval/periodic tasks repeat on their
-        // own and don't need re-enqueuing here.
-        reenqueueCalendar(task, isManualRun)
         return result
     }
 
@@ -454,8 +448,7 @@ open class SyncWorker @AssistedInject constructor(
      * No-op for interval/periodic tasks (they repeat on their own), disabled
      * tasks, and manual "_now" runs ([isManualRun]) — only the scheduled worker
      * owns the calendar cadence, so re-arming from a manual run would double-arm
-     * it. Called both on the normal completion path and the [anotherRunInFlight]
-     * skip path so bailing never drops the schedule.
+     * it. Called once, at the start of every scheduled run, so no outcome drops the schedule.
      */
     private suspend fun reenqueueCalendar(task: SyncTask, isManualRun: Boolean) {
         if (isManualRun) return
@@ -712,18 +705,8 @@ open class SyncWorker @AssistedInject constructor(
      * same task executing concurrently (shared staging dir, mirror data loss).
      */
     internal open fun anotherRunInFlight(taskId: Long): Boolean {
-        val names = listOf(
-            UNIQUE_PREFIX + taskId,
-            UNIQUE_PREFIX + taskId + "_now",
-        )
         val workManager = androidx.work.WorkManager.getInstance(applicationContext)
-        return names.any { name ->
-            runCatching {
-                workManager.getWorkInfosForUniqueWork(name).get().any { info ->
-                    info.state == androidx.work.WorkInfo.State.RUNNING && info.id != id
-                }
-            }.getOrDefault(false)
-        }
+        return workManager.runningWorkFor(taskId).any { it.id != id }
     }
 
     private fun foregroundInfo(taskId: Long, notification: android.app.Notification): ForegroundInfo {
