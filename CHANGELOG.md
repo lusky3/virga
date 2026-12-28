@@ -13,6 +13,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A scheduled day-and-time backup that is due but waiting for Wi-Fi, charging or storage is no longer cancelled when you open the app, the phone restarts or you cancel another run; it still runs once the conditions are met. Cancelling a run of an interval schedule no longer restarts it the next time the app opens or the phone restarts. Changing a running task to a day-and-time schedule or to manual-only no longer leaves the old schedule firing or stops the running sync, and a day-and-time run that starts a moment early still queues the next one.
+- Adding Google Drive, OneDrive, and Dropbox accounts now works without built-in
+  OAuth client IDs (including on F-Droid builds) by routing to rclone sign-in
+  with optional custom client credentials, and custom OAuth keys can be entered
+  from the provider picker even when built-in keys exist.
+- The standalone Add Cloud Account screen no longer closes immediately when
+  existing accounts finish loading, and now shows sign-in errors, field prompts,
+  and a cancel option while signing in.
+- Rotating the device keeps the Add/Edit Cloud Account sheet open with typed
+  fields preserved in ViewModel memory (never written to saved instance state).
+- Editing an existing account no longer pre-fills fields marked sensitive.
 - Two-way sync tasks no longer fail when "Max deletes before abort" is set above 100. That limit only applies to mirror tasks, as the field already says.
 - The first-sync wizard no longer offers Two-way for a folder picked with Android's folder picker. Two-way is greyed out with a short explanation, and choosing such a folder after picking Two-way switches the direction to Upload, instead of saving a task that then refused to run.
 - Another app can no longer slip Virga's own private files (such as saved sign-in keys) into a share. Sharing to Virga now accepts only files from other apps, lists their names before you tap Upload, and says how many items were left out. A share with no file, such as plain text, now explains that there is nothing to upload instead of closing. If an upload fails, the share screen now stays open and says so instead of closing after a moment.

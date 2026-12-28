@@ -1701,15 +1701,19 @@ class RemotesViewModelTest {
     }
 
     @Test
-    fun `failed daemon oauth deletes the phantom remote`() = runTest(mainDispatcher.dispatcher) {
-        // rclone-M1: rclone persists the remote BEFORE the question machine finishes,
-        // so a Failed terminal leaves a token-less phantom. The flow must remove it
-        // best-effort once the engine lock is released.
+    fun `failed daemon oauth aborts daemon block without deleting by name`() = runTest(mainDispatcher.dispatcher) {
+        // Non-Complete terminals throw DaemonOAuthAbort out of withDaemonForOAuth so
+        // the engine discards the working config copy (no phantom remote persisted)
+        // without calling deleteRemote by name (which could wipe an existing remote).
         val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(
             DaemonOAuthOrchestrator.State.Failed("token exchange failed"),
         )
-        executeDaemonBlock()
-        coEvery { repository.deleteRemote(any()) } returns Result.success(Unit)
+        var persistedWorkingConfig = false
+        coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+            val res = firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            persistedWorkingConfig = true
+            res
+        }
         val vm = viewModel()
         vm.daemonOAuthOrchestratorFactory = { scriptedOrchestrator(states) }
         val collector = backgroundScope.launch { vm.uiState.collect {} }
@@ -1718,23 +1722,23 @@ class RemotesViewModelTest {
         vm.startDaemonOAuth(type = "pcloud", name = "  mypcloud  ")
         advanceUntilIdle()
 
-        // Deleted by trimmed name, only after the daemon block returned.
-        coVerify(exactly = 1) { repository.deleteRemote("mypcloud") }
-        coVerifyOrder {
-            repository.withDaemonForOAuth<Any?>(any())
-            repository.deleteRemote("mypcloud")
-        }
+        assertThat(persistedWorkingConfig).isFalse()
+        coVerify(exactly = 0) { repository.deleteRemote(any()) }
         assertThat(vm.uiState.value.oauthInProgress).isFalse()
         collector.cancel()
     }
 
     @Test
-    fun `cancelled daemon oauth deletes the phantom remote`() = runTest(mainDispatcher.dispatcher) {
+    fun `cancelled daemon oauth aborts daemon block without deleting by name`() = runTest(mainDispatcher.dispatcher) {
         val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(
             DaemonOAuthOrchestrator.State.Cancelled,
         )
-        executeDaemonBlock()
-        coEvery { repository.deleteRemote(any()) } returns Result.success(Unit)
+        var persistedWorkingConfig = false
+        coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+            val res = firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            persistedWorkingConfig = true
+            res
+        }
         val vm = viewModel()
         vm.daemonOAuthOrchestratorFactory = { scriptedOrchestrator(states) }
         val collector = backgroundScope.launch { vm.uiState.collect {} }
@@ -1743,7 +1747,8 @@ class RemotesViewModelTest {
         vm.startDaemonOAuth(type = "pcloud", name = "mypcloud")
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { repository.deleteRemote("mypcloud") }
+        assertThat(persistedWorkingConfig).isFalse()
+        coVerify(exactly = 0) { repository.deleteRemote(any()) }
         collector.cancel()
     }
 

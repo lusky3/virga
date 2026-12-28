@@ -217,10 +217,12 @@ class RemoteFormsCoverageTest {
     fun providerPicker_nameNotUsable_disablesEveryRow_andShowsHint() {
         render {
             ProviderPicker(
-                entries = pickerEntries,
-                setupKindFor = pickerSetupKind,
+                state = ProviderPickerState(
+                    entries = pickerEntries,
+                    setupKindFor = pickerSetupKind,
+                    selectionEnabled = false,
+                ),
                 onSelect = {},
-                selectionEnabled = false,
             )
         }
         // The hint points the user at the name field above.
@@ -235,10 +237,12 @@ class RemoteFormsCoverageTest {
         var picked: String? = null
         render {
             ProviderPicker(
-                entries = pickerEntries,
-                setupKindFor = pickerSetupKind,
+                state = ProviderPickerState(
+                    entries = pickerEntries,
+                    setupKindFor = pickerSetupKind,
+                    selectionEnabled = true,
+                ),
                 onSelect = { picked = it.type },
-                selectionEnabled = true,
             )
         }
         composeRule.onNodeWithText("Enter a name above to choose a provider.").assertDoesNotExist()
@@ -332,21 +336,25 @@ class RemoteFormsCoverageTest {
         var submitted: String? = null
         render {
             DaemonOAuthForm(
-                providerName = "Amazon S3",
-                nameUsable = true,
-                oauthInProgress = true,
-                tokenPrompt = null,
-                fieldPrompt = DaemonOAuthFieldPrompt(
-                    optionName = "access_key_id",
-                    label = "Access Key ID",
-                    help = "Your AWS access key",
-                    examples = listOf("AKIAIOSFODNN7EXAMPLE"),
-                    isPassword = false,
+                state = DaemonOAuthFormState(
+                    providerName = "Amazon S3",
+                    nameUsable = true,
+                    oauthInProgress = true,
+                    tokenPrompt = null,
+                    fieldPrompt = DaemonOAuthFieldPrompt(
+                        optionName = "access_key_id",
+                        label = "Access Key ID",
+                        help = "Your AWS access key",
+                        examples = listOf("AKIAIOSFODNN7EXAMPLE"),
+                        isPassword = false,
+                    ),
                 ),
-                onConnect = { _, _ -> },
-                onSubmitToken = {},
-                onSubmitFieldAnswer = { submitted = it },
-                onCancel = {},
+                callbacks = DaemonOAuthFormCallbacks(
+                    onConnect = { _, _ -> },
+                    onSubmitToken = {},
+                    onSubmitFieldAnswer = { submitted = it },
+                    onCancel = {},
+                ),
             )
         }
         // Help text, the field label, and the example chip all render.
@@ -365,15 +373,19 @@ class RemoteFormsCoverageTest {
         var fellBack = false
         render {
             DaemonOAuthForm(
-                providerName = "Box",
-                nameUsable = true,
-                oauthInProgress = false,
-                tokenPrompt = null,
-                fieldPrompt = null,
-                onConnect = { _, _ -> },
-                onSubmitToken = {},
-                onCancel = {},
-                onUseDesktopAuth = { _, _ -> fellBack = true },
+                state = DaemonOAuthFormState(
+                    providerName = "Box",
+                    nameUsable = true,
+                    oauthInProgress = false,
+                    tokenPrompt = null,
+                    fieldPrompt = null,
+                ),
+                callbacks = DaemonOAuthFormCallbacks(
+                    onConnect = { _, _ -> },
+                    onSubmitToken = {},
+                    onCancel = {},
+                    onUseDesktopAuth = { _, _ -> fellBack = true },
+                ),
             )
         }
         // On-device browser is the default (Connect); the paste-token fallback is offered.

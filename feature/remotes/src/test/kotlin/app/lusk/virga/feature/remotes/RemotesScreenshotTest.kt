@@ -151,8 +151,10 @@ class RemotesScreenshotTest {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         ProviderPicker(
-                            entries = entries,
-                            setupKindFor = setupKindFor,
+                            state = ProviderPickerState(
+                                entries = entries,
+                                setupKindFor = setupKindFor,
+                            ),
                             onSelect = {},
                         )
                     }
@@ -219,25 +221,29 @@ class RemotesScreenshotTest {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize()) {
                         AddRemoteDialog(
-                            editMode = editMode,
-                            oauthProviders = emptyList(),
-                            error = null,
-                            customClientIds = emptyMap(),
-                            onEnsureProviders = {},
-                            allOptionsForBackend = { type ->
-                                if (type == "sftp") listOf(
-                                    RemoteOption("host", "Host", "string", false, false, null, emptyList(), false),
-                                    RemoteOption("user", "Username", "string", false, false, null, emptyList(), false),
-                                    RemoteOption("pass", "Password", "string", false, true, null, emptyList(), false),
-                                ) else null
-                            },
-                            providersLoaded = listOf(),
-                            onDismiss = {},
-                            onEditConfirm = {},
-                            onManualConfirm = { _, _, _ -> },
-                            onOAuth = { _, _ -> },
-                            onSaveClientId = { _, _ -> },
-                            onClearClientId = {},
+                            state = AddRemoteDialogState(
+                                editMode = editMode,
+                                oauthProviders = emptyList(),
+                                error = null,
+                                customClientIds = emptyMap(),
+                                providersLoaded = listOf(),
+                            ),
+                            callbacks = AddRemoteDialogCallbacks(
+                                onEnsureProviders = {},
+                                allOptionsForBackend = { type ->
+                                    if (type == "sftp") listOf(
+                                        RemoteOption("host", "Host", "string", false, false, null, emptyList(), false),
+                                        RemoteOption("user", "Username", "string", false, false, null, emptyList(), false),
+                                        RemoteOption("pass", "Password", "string", false, true, null, emptyList(), false),
+                                    ) else null
+                                },
+                                onDismiss = {},
+                                onEditConfirm = {},
+                                onManualConfirm = { _, _, _ -> },
+                                onOAuth = { _, _ -> },
+                                onSaveClientId = { _, _ -> },
+                                onClearClientId = {},
+                            ),
                         )
                     }
                 }
@@ -304,49 +310,40 @@ class RemotesScreenshotTest {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         CredentialFormSection(
-                            name = "backblaze",
-                            nameUsable = true,
-                            type = "b2",
-                            onTypeChange = {},
-                            isOAuthByok = false,
-                            isCrypt = false,
-                            usePicker = true,
-                            schemaOptions = options,
-                            typedValues = mutableMapOf(
-                                "account" to "0012ab34cd56",
-                                "key" to "K001xxxxxxxxxxxxxxxx",
+                            state = CredentialFormState(
+                                draft = AddRemoteDraft(name = "backblaze", type = "b2"),
+                                nameUsable = true,
+                                isOAuthByok = false,
+                                isCrypt = false,
+                                usePicker = true,
+                                schemaOptions = options,
+                                typedValues = mutableMapOf(
+                                    "account" to "0012ab34cd56",
+                                    "key" to "K001xxxxxxxxxxxxxxxx",
+                                ),
+                                oauthProviders = OAuthProviders.All,
+                                customClientIds = emptyMap(),
+                                existingRemotes = emptyList(),
+                                error = null,
+                                oauthInProgress = false,
+                                daemonOAuthTokenPrompt = null,
+                                daemonOAuthFieldPrompt = null,
                             ),
-                            showAdvanced = false,
-                            onToggleAdvanced = {},
-                            params = "",
-                            onParamsChange = {},
-                            oauthProviders = OAuthProviders.All,
-                            customClientIds = emptyMap(),
-                            existingRemotes = emptyList(),
-                            error = null,
-                            oauthInProgress = false,
-                            daemonOAuthTokenPrompt = null,
-                            daemonOAuthFieldPrompt = null,
-                            cryptBaseRemote = "",
-                            onCryptBaseRemoteSelected = {},
-                            cryptBasePath = "",
-                            onCryptBasePathChange = {},
-                            cryptPassword = "",
-                            onCryptPasswordChange = {},
-                            cryptSalt = "",
-                            onCryptSaltChange = {},
-                            onEnsureProviders = {},
-                            onBack = {},
-                            onDismiss = {},
-                            onOAuth = { _, _ -> },
-                            onManualConfirm = { _, _, _ -> },
-                            onCryptConfirm = { _, _, _, _, _ -> },
-                            onDaemonOAuth = { _, _, _, _ -> },
-                            onSubmitDaemonOAuthToken = {},
-                            onSubmitDaemonOAuthFieldAnswer = {},
-                            onCancelDaemonOAuth = {},
-                            onSaveClientId = { _, _ -> },
-                            onClearClientId = {},
+                            callbacks = CredentialFormCallbacks(
+                                onUpdateDraft = {},
+                                onEnsureProviders = {},
+                                onBack = {},
+                                onDismiss = {},
+                                onOAuth = { _, _ -> },
+                                onManualConfirm = { _, _, _ -> },
+                                onCryptConfirm = { _, _, _, _, _ -> },
+                                onDaemonOAuth = { _, _, _, _ -> },
+                                onSubmitDaemonOAuthToken = {},
+                                onSubmitDaemonOAuthFieldAnswer = {},
+                                onCancelDaemonOAuth = {},
+                                onSaveClientId = { _, _ -> },
+                                onClearClientId = {},
+                            ),
                         )
                     }
                 }

@@ -16,6 +16,9 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.slot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -401,5 +404,25 @@ class RemoteRepositoryTest {
         assertThat(result).doesNotContain("[safe]")
         assertThat(result).contains("***REDACTED***")
         assertThat(result).doesNotContain("topsecret")
+    }
+
+    @Test fun `addRemote finishes refresh after createRemote commits even if caller cancels`() = runTest {
+        val refreshGate = CompletableDeferred<List<Remote>>()
+        coEvery { engine.createRemote("gdrive", "drive", any(), any()) } returns Unit
+        coEvery { engine.listRemotes() } coAnswers { refreshGate.await() }
+
+        var outcome: Result<Unit>? = null
+        val job = launch {
+            outcome = repo.addRemote("gdrive", "drive", mapOf("token" to "EXAMPLE_TK"))
+        }
+        runCurrent()
+
+        // Cancel after createRemote already committed while refresh is still suspended.
+        job.cancel()
+        refreshGate.complete(listOf(Remote("gdrive", "drive")))
+        job.join()
+
+        assertThat(outcome?.isSuccess).isTrue()
+        coVerify { remoteDao.replaceAll(match { it.any { r -> r.name == "gdrive" } }) }
     }
 }

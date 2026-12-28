@@ -31,7 +31,7 @@ data class EditModeState(
     val remoteType: String,
     /** Full params snapshot from config/get, including obscured secrets. Never surfaces to UI. */
     val loadedParams: Map<String, String>,
-    /** Keys whose RemoteOption.isPassword == true. These are blanked in the edit dialog. */
+    /** Keys whose RemoteOption.isPassword or RemoteOption.sensitive is true. Blanked in edit mode. */
     val passwordKeys: Set<String>,
 )
 
@@ -42,6 +42,8 @@ data class RemotesUiState(
     val message: String? = null,
     /** providerId → user-supplied client ID, for providers using their own keys. */
     val customClientIds: Map<String, String> = emptyMap(),
+    /** True once the initial [OAuthKeyStore.clientIds] emission has arrived. */
+    val customClientIdsLoaded: Boolean = true,
     /** remoteName → quota; absent means not yet fetched or unsupported. */
     val quotas: Map<String, RemoteQuota> = emptyMap(),
     /** Remotes whose quota fetch is currently in flight — show a loading bar. */
@@ -77,6 +79,14 @@ data class RemotesUiState(
     val reauthInProgress: Set<String> = emptySet(),
     /** Name of the remote selected for single-remote export (non-null = dialog open). */
     val singleExportRemote: String? = null,
+    /** True while the Add Remote sheet is open on RemotesScreen. Survives rotation in VM. */
+    val addSheetOpen: Boolean = false,
+    /** In-memory Add Remote draft (survives rotation; never written to saved instance state). */
+    val addDraft: AddRemoteDraft = AddRemoteDraft(),
+    /** In-memory Edit Remote draft (survives rotation; never written to saved instance state). */
+    val editDraft: EditRemoteDraft = EditRemoteDraft(),
+    /** Non-null after a new remote is genuinely added; consumed by AddRemoteScreen to close. */
+    val addedRemoteName: String? = null,
 )
 
 /**
@@ -87,6 +97,8 @@ data class RemotesUiState(
 internal data class RemotesTransientState(
     val refreshing: Boolean = false,
     val oauthInProgress: Boolean = false,
+    /** Identifies which OAuth flow currently owns [oauthInProgress] ("system" or "daemon:<runId>"). */
+    val activeOAuthOwner: String? = null,
     val message: String? = null,
     /** Paste-token instructions from the daemon OAuth flow; null = no prompt. */
     val daemonOAuthTokenPrompt: String? = null,
@@ -110,4 +122,12 @@ internal data class RemotesTransientState(
     val reauthInProgress: Set<String> = emptySet(),
     /** Name of the remote selected for single-remote export (non-null = dialog open). */
     val singleExportRemote: String? = null,
+    /** True while the Add Remote sheet is open on RemotesScreen. */
+    val addSheetOpen: Boolean = false,
+    /** In-memory Add Remote draft (survives rotation; never written to saved instance state). */
+    val addDraft: AddRemoteDraft = AddRemoteDraft(),
+    /** In-memory Edit Remote draft (survives rotation; never written to saved instance state). */
+    val editDraft: EditRemoteDraft = EditRemoteDraft(),
+    /** Non-null after a new remote is genuinely added; consumed by AddRemoteScreen to close. */
+    val addedRemoteName: String? = null,
 )

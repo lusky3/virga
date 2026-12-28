@@ -12,8 +12,13 @@ import app.lusk.virga.core.rclone.oauth.OAuthResult
 import app.lusk.virga.core.rclone.oauth.OAuthStore
 import app.lusk.virga.core.rclone.oauth.OAuthTokenExchanger
 import app.lusk.virga.core.rclone.oauth.Pkce
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Drives the bundled (Custom Tabs + PKCE) OAuth flow on behalf of
@@ -42,8 +47,22 @@ internal class SystemOAuthFlow(
      * Called when a BYO-Google-with-secret flow is detected; hands off to the
      * daemon OAuth path instead of Custom Tabs. See [ByoGoogleDaemonCallback].
      */
-    private val onDaemonOAuth: ByoGoogleDaemonCallback = { _, _, _, _, _ -> },
+    private val onDaemonOAuth: ByoGoogleDaemonCallback = {},
+    /** Called when a non-reauth OAuth flow successfully adds a new remote. */
+    private val onAccountAdded: (remoteName: String, sessionId: Long) -> Unit = { _, _ -> },
+    /** Unique owner tag so only the originating ViewModel claims its redirect result. */
+    private val ownerId: String? = null,
+    /** Supplies the active Add-sheet session ID when [start] registers a pending auth. */
+    private val currentAddSessionId: () -> Long = { 0L },
 ) {
+    /** Add-sheet session active when [start] registered the pending OAuth flow. */
+    private var pendingAddSessionId: Long = 0L
+
+    /** Monotonic epoch bumped by [cancel] to invalidate any in-flight [onResult] exchange. */
+    private var cancelEpoch: Long = 0L
+
+    /** Active coroutine processing a redirect result; cancelled on [cancel]. */
+    private var activeResultJob: Job? = null
 
     /**
      * Starts the OAuth flow for [provider]; the authorize URL surfaces via [onLaunchUrl].
@@ -57,39 +76,42 @@ internal class SystemOAuthFlow(
      * without the app redirect scheme. The unsupported-BYO message fires only when the
      * override client ID is present but NO secret is provided (PKCE BYO-Google can't work).
      */
-    suspend fun start(provider: OAuthProvider, remoteName: String, isReauth: Boolean = false) {
-        // UI-M2 belt-and-suspenders: a blank remote name would make this round-trip
-        // dead-end at the post-sign-in `pending.remoteName.isBlank()` check with a
-        // misleading "state mismatch" message. Bail before launching the browser.
+    suspend fun start(
+        provider: OAuthProvider,
+        remoteName: String,
+        isReauth: Boolean = false,
+    ) {
+        val addSessionId = currentAddSessionId()
+        // A blank name would dead-end after sign-in with a misleading "state mismatch".
         if (remoteName.isBlank()) {
-            transient.value = transient.value.copy(
-                message = context.getString(R.string.remotes_msg_enter_name_first),
-            )
+            failStart(remoteName, isReauth, context.getString(R.string.remotes_msg_enter_name_first))
             return
         }
         // Prefer the user's own client ID over the shared built-in one.
         val override = oauthKeyStore.clientId(provider.id)
         val clientId = override ?: oauthConfig.clientId(provider.id)
         if (clientId.isBlank()) {
-            transient.value = transient.value.copy(
-                message = context.getString(R.string.remotes_msg_oauth_not_configured, provider.displayName),
+            failStart(
+                remoteName,
+                isReauth,
+                context.getString(R.string.remotes_msg_oauth_not_configured, provider.displayName),
             )
             return
         }
-        // BYO-Google-with-secret: route to daemon flow so the app redirect scheme is not needed.
         val byoSecret = if (override != null) oauthKeyStore.clientSecret(provider.id) else null
         if (shouldUseDaemonForByoGoogle(provider.id, override, byoSecret)) {
-            onDaemonOAuth(provider.type, remoteName, override, byoSecret, isReauth)
+            val req = DaemonOAuthStartRequest(provider.type, remoteName, override, byoSecret, isReauth)
+            onDaemonOAuth(req.copy(addSessionId = addSessionId))
             return
         }
         // Resolve the redirect URI (recomputed for a BYO Google client) and reject the
         // runtime-unregisterable BYO-Google scheme; a null result means the flow was
         // refused and the user-facing message is already set.
-        val redirectUri = resolveRedirectUri(provider, clientId, override) ?: return
+        val redirectUri = resolveRedirectUri(provider, clientId, override)
+            ?: return failStart(remoteName, isReauth)
         val pending = OAuthTokenExchanger.PendingAuth(
             provider = provider,
-            // Opaque CSRF nonce from the same explicit-SecureRandom generator as the
-            // PKCE verifier (consistency; UUID.randomUUID is also secure but implicit).
+            // Opaque CSRF nonce from the same SecureRandom generator as the verifier.
             state = Pkce.newVerifier(),
             verifier = Pkce.newVerifier(),
             clientId = clientId,
@@ -97,9 +119,21 @@ internal class SystemOAuthFlow(
             remoteName = remoteName,
             isReauth = isReauth,
         )
-        oauthStore.startPending(pending)
-        transient.value = transient.value.copy(oauthInProgress = true, message = null)
+        pendingAddSessionId = addSessionId
+        oauthStore.startPending(pending, ownerId)
+        transient.update {
+            it.copy(
+                oauthInProgress = true,
+                activeOAuthOwner = SYSTEM_OAUTH_OWNER,
+                message = null,
+            )
+        }
         onLaunchUrl(tokenExchanger.authorizeUrl(pending))
+    }
+
+    private fun failStart(remoteName: String, isReauth: Boolean, message: String? = null) {
+        if (isReauth) onReauthComplete(remoteName, false)
+        if (message != null) transient.value = transient.value.copy(message = message)
     }
 
     /**
@@ -110,10 +144,14 @@ internal class SystemOAuthFlow(
      * badge intact so a re-auth can be retried.
      */
     fun cancel() {
+        cancelEpoch++
+        activeResultJob?.cancel()
+        activeResultJob = null
         oauthStore.clear()
         transient.update {
             it.copy(
                 oauthInProgress = false,
+                activeOAuthOwner = null,
                 reauthInProgress = emptySet(),
                 message = context.getString(R.string.remotes_msg_sign_in_canceled),
             )
@@ -151,134 +189,154 @@ internal class SystemOAuthFlow(
     }
 
     /**
-     * Maps a provider-supplied OAuth2 `error` code (RFC 6749 §4.1.2.1) to a friendly,
-     * localized message. Unknown values are surfaced whitespace-collapsed and length-
-     * capped rather than echoing arbitrary provider text verbatim into the UI.
+     * Validates [result] against the pending OAuth state BEFORE touching any
+     * in-flight [activeResultJob], so an unrelated or duplicate redirect from
+     * another app cannot cancel a valid token exchange (CWE-20).
      */
-    private fun friendlyOAuthError(raw: String): String = when (raw.trim().lowercase()) {
-        "access_denied" -> context.getString(R.string.remotes_oauth_err_access_denied)
-        "invalid_scope" -> context.getString(R.string.remotes_oauth_err_invalid_scope)
-        "server_error" -> context.getString(R.string.remotes_oauth_err_server_error)
-        "temporarily_unavailable" -> context.getString(R.string.remotes_oauth_err_temporarily_unavailable)
-        else -> raw.replace(Regex("\\s+"), " ").trim().take(120)
+    fun launchResult(scope: CoroutineScope, result: OAuthResult) {
+        if (result is OAuthResult.Error) {
+            handleErrorResult(result)
+            return
+        }
+        val success = result as OAuthResult.Success
+        val pending = oauthStore.consume(success.state)
+        if (pending == null || pending.remoteName.isBlank()) {
+            // Ignore unrelated/duplicate redirects while a valid exchange is active.
+            if (activeResultJob?.isActive != true) {
+                val msg = context.getString(R.string.remotes_msg_state_mismatch)
+                transient.clearSystemProgress(msg)
+            }
+            return
+        }
+        activeResultJob?.cancel()
+        val job = scope.launch { exchangeAndSave(pending, success.code) }
+        activeResultJob = job
+        job.invokeOnCompletion { if (activeResultJob === job) activeResultJob = null }
     }
 
-    suspend fun onResult(result: OAuthResult) {
-        when (result) {
-            is OAuthResult.Error -> {
-                // Only tear down the in-flight auth for an error whose state matches
-                // the pending one. consume() validates + clears atomically, so an
-                // error redirect injected by another app (missing or non-matching
-                // state) is a no-op against an unrelated pending flow.
-                val state = result.state
-                val consumed = if (state != null) oauthStore.consume(state) else null
-                if (consumed != null) {
-                    // Re-auth failure: clear the in-progress flag but leave needsReauth
-                    // set so the badge stays visible (the user still needs to re-auth).
-                    if (consumed.isReauth) onReauthComplete(consumed.remoteName, false)
-                    transient.update {
-                        it.copy(
-                            oauthInProgress = false,
-                            message = context.getString(
-                                R.string.remotes_msg_sign_in_failed,
-                                friendlyOAuthError(result.message),
-                            ),
-                        )
-                    }
-                } else {
-                    // Unmatched / state-less error (e.g. a fabricated redirect injected
-                    // by another app). Don't disturb the pending auth — the genuine
-                    // redirect still completes via the Success path — but clear the
-                    // spinner so a stuck oauthInProgress can't trap the UI forever.
-                    transient.update { it.copy(oauthInProgress = false) }
-                }
-            }
-            is OAuthResult.Success -> {
-                val pending = oauthStore.consume(result.state)
-                if (pending == null || pending.remoteName.isBlank()) {
-                    transient.value = transient.value.copy(
-                        oauthInProgress = false,
-                        message = context.getString(R.string.remotes_msg_state_mismatch),
-                    )
-                    return
-                }
-                val remoteName = pending.remoteName
-                val tokenResult = tokenExchanger.exchange(pending, result.code)
-                val tokenJson = tokenResult.getOrElse { error ->
-                    if (pending.isReauth) onReauthComplete(remoteName, false)
-                    transient.value = transient.value.copy(
-                        oauthInProgress = false,
-                        message = error.toUserMessage(),
-                    )
-                    return
-                }
-                // Some backends (OneDrive) need extra config derived from the
-                // token (drive_id/drive_type) before the remote can list.
-                val extras = tokenExchanger.providerConfigExtras(pending.provider, tokenJson).getOrElse { error ->
-                    if (pending.isReauth) onReauthComplete(remoteName, false)
-                    transient.value = transient.value.copy(
-                        oauthInProgress = false,
-                        message = error.toUserMessage(),
-                    )
-                    return
-                }
-                val createResult = repository.addRemote(
-                    name = remoteName,
-                    type = pending.provider.type,
-                    params = mapOf(
-                        "token" to tokenJson,
-                        "client_id" to pending.clientId,
-                    ) + extras,
-                )
-                if (createResult.isSuccess) {
-                    if (pending.isReauth) {
-                        // Token refreshed: clear the re-auth flag so the badge goes away.
-                        runCatching { repository.setNeedsReauth(remoteName, false) }
-                        onReauthComplete(remoteName, true)
-                    } else {
-                        pendingRemoteResult.created(remoteName)
-                    }
-                } else {
-                    if (pending.isReauth) onReauthComplete(remoteName, false)
-                }
-                val connectivityWarning = if (createResult.isSuccess) {
-                    val connResult = repository.testConnectivity(remoteName)
-                    connResult.isFailure
-                } else false
-                transient.value = transient.value.copy(
-                    oauthInProgress = false,
-                    message = if (createResult.isSuccess) {
-                        if (pending.isReauth) {
-                            context.getString(R.string.remotes_msg_reauth_success, remoteName)
-                        } else if (connectivityWarning) {
-                            context.getString(R.string.remotes_msg_connectivity_warning, remoteName)
-                        } else {
-                            context.getString(
-                                R.string.remotes_msg_added_remote,
-                                pending.provider.displayName,
-                                remoteName,
-                            )
-                        }
-                    } else {
-                        createResult.exceptionOrNull()?.toUserMessage()
-                            ?: context.getString(R.string.remotes_msg_could_not_save)
-                    },
-                )
+    private fun handleErrorResult(err: OAuthResult.Error) {
+        val consumed = err.state?.let { oauthStore.consume(it) }
+        if (consumed != null) {
+            if (consumed.isReauth) onReauthComplete(consumed.remoteName, false)
+            val msg = context.getString(
+                R.string.remotes_msg_sign_in_failed,
+                friendlyOAuthError(context, err.message),
+            )
+            transient.clearSystemProgress(msg)
+        } else if (activeResultJob?.isActive != true) {
+            transient.clearSystemProgress()
+        }
+    }
+
+    private suspend fun exchangeAndSave(
+        pending: OAuthTokenExchanger.PendingAuth,
+        code: String,
+    ) {
+        val completedSessionId = pendingAddSessionId
+        val epoch = cancelEpoch
+        val paramsResult = tokenExchanger.exchange(pending, code).fold(
+            onSuccess = { tokenJson ->
+                if (epoch != cancelEpoch) return
+                tokenExchanger.providerConfigExtras(pending.provider, tokenJson)
+                    .map { extras -> mapOf("token" to tokenJson, "client_id" to pending.clientId) + extras }
+            },
+            onFailure = { Result.failure(it) },
+        )
+        if (epoch != cancelEpoch) return
+        val params = paramsResult.getOrElse { error ->
+            if (pending.isReauth) onReauthComplete(pending.remoteName, false)
+            transient.clearSystemProgress(error.toUserMessage())
+            return
+        }
+        val createResult = repository.addRemote(pending.remoteName, pending.provider.type, params)
+        finalizeRemoteSave(pending, createResult, completedSessionId, epoch)
+    }
+
+    private suspend fun finalizeRemoteSave(
+        pending: OAuthTokenExchanger.PendingAuth,
+        createResult: Result<Unit>,
+        completedSessionId: Long,
+        epoch: Long,
+    ) {
+        val remoteName = pending.remoteName
+        if (createResult.isSuccess) {
+            // Remote is already committed on disk; finish reauth / completion
+            // bookkeeping even if Cancel raced with post-commit refresh.
+            recordCommittedSave(pending, completedSessionId)
+        } else if (epoch == cancelEpoch && pending.isReauth) {
+            onReauthComplete(remoteName, false)
+        }
+        if (epoch != cancelEpoch) return
+        val connectivityWarning = createResult.isSuccess && repository.testConnectivity(remoteName).isFailure
+        if (epoch != cancelEpoch) return
+        val msg = saveOutcomeMessage(context, pending, createResult, connectivityWarning)
+        transient.clearSystemProgress(msg)
+    }
+
+    private suspend fun recordCommittedSave(
+        pending: OAuthTokenExchanger.PendingAuth,
+        completedSessionId: Long,
+    ) {
+        val remoteName = pending.remoteName
+        withContext(NonCancellable) {
+            if (pending.isReauth) {
+                runCatching { repository.setNeedsReauth(remoteName, false) }
+                onReauthComplete(remoteName, true)
+            } else {
+                pendingRemoteResult.created(remoteName)
+                onAccountAdded(remoteName, completedSessionId)
             }
         }
     }
 }
 
+private const val SYSTEM_OAUTH_OWNER = "system"
+
+private fun MutableStateFlow<RemotesTransientState>.clearSystemProgress(message: String? = null) {
+    update { state ->
+        val ownsProgress = state.activeOAuthOwner == null || state.activeOAuthOwner == SYSTEM_OAUTH_OWNER
+        val next = if (ownsProgress) {
+            state.copy(oauthInProgress = false, activeOAuthOwner = null)
+        } else {
+            state
+        }
+        if (message != null) next.copy(message = message) else next
+    }
+}
+
+/**
+ * Maps a provider-supplied OAuth2 `error` code (RFC 6749 §4.1.2.1) to a friendly,
+ * localized message. Unknown values are surfaced whitespace-collapsed and length-
+ * capped rather than echoing arbitrary provider text verbatim into the UI.
+ */
+private fun friendlyOAuthError(context: Context, raw: String): String = when (raw.trim().lowercase()) {
+    "access_denied" -> context.getString(R.string.remotes_oauth_err_access_denied)
+    "invalid_scope" -> context.getString(R.string.remotes_oauth_err_invalid_scope)
+    "server_error" -> context.getString(R.string.remotes_oauth_err_server_error)
+    "temporarily_unavailable" -> context.getString(R.string.remotes_oauth_err_temporarily_unavailable)
+    else -> raw.replace(Regex("\\s+"), " ").trim().take(120)
+}
+
+private fun saveOutcomeMessage(
+    context: Context,
+    pending: OAuthTokenExchanger.PendingAuth,
+    createResult: Result<Unit>,
+    connectivityWarning: Boolean,
+): String = when {
+    createResult.isFailure ->
+        createResult.exceptionOrNull()?.toUserMessage()
+            ?: context.getString(R.string.remotes_msg_could_not_save)
+    pending.isReauth -> context.getString(R.string.remotes_msg_reauth_success, pending.remoteName)
+    connectivityWarning -> context.getString(R.string.remotes_msg_connectivity_warning, pending.remoteName)
+    else -> context.getString(R.string.remotes_msg_added_remote, pending.provider.displayName, pending.remoteName)
+}
+
 /**
  * Callback invoked when a BYO-Google-with-secret flow must be handed off to the
- * rclone daemon path instead of Custom Tabs.
- *
- * Parameters: `(type, name, clientId, clientSecret, isReauth)`.
- * [isReauth] mirrors [SystemOAuthFlow.start]'s own flag so the daemon path can
- * treat the flow as a token-refresh rather than a new-remote creation.
+ * rclone daemon path instead of Custom Tabs, preserving the originating
+ * [DaemonOAuthStartRequest.addSessionId] and [DaemonOAuthStartRequest.isReauth].
  */
-internal typealias ByoGoogleDaemonCallback =
-    (type: String, name: String, clientId: String?, clientSecret: String?, isReauth: Boolean) -> Unit
+internal typealias ByoGoogleDaemonCallback = (DaemonOAuthStartRequest) -> Unit
 
 /**
  * True when the OAuth flow for a Google Drive provider should be routed through the
