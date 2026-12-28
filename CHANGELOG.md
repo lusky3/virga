@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Privacy
+
+- Crash reporting is now off by default in every version, including the GitHub one. Tapping Skip
+  during setup always means no, and the choice you make survives rotating the screen. A "yes"
+  saved by an earlier version is ignored, so you start at off and can turn it on in Settings.
+- The privacy policy link in About works again, and the policy now matches what each version does.
+- Error messages and crash reports now hide more kinds of credentials (rclone `pass`, keys, SAS
+  URLs, connection strings, Authorization headers) and local paths that contain spaces. The app
+  no longer claims that account and folder names are removed from crash reports.
+
 ### Changed
 
 - The bundled rclone is updated from 1.74.2 to 1.76.1, which includes security fixes in rclone and in Go's networking libraries.

@@ -47,4 +47,44 @@ class RedactionTest {
         assertThat(out).contains("token=<redacted>")
         assertThat(out).contains("<path>")
     }
+
+    @Test fun `secrets covers every rclone credential key`() {
+        listOf(
+            "pass", "password2", "secret_access_key", "access_key_id", "sas_url", "connection_string",
+        ).forEach { key ->
+            val out = Redaction.secrets("config $key = EXAMPLE_VALUE_1 done")
+            assertThat(out).doesNotContain("EXAMPLE_VALUE_1")
+            assertThat(out).contains("$key=<redacted>")
+        }
+    }
+
+    @Test fun `secrets handles quoted values that contain spaces`() {
+        val out = Redaction.secrets("""connection_string="EXAMPLE_A=1; EXAMPLE_B=2" next""")
+        assertThat(out).doesNotContain("EXAMPLE_A")
+        assertThat(out).doesNotContain("EXAMPLE_B")
+        assertThat(out).endsWith("next")
+    }
+
+    @Test fun `secrets redacts Authorization headers and bare bearer tokens`() {
+        val basic = Redaction.secrets("Authorization: Basic EXAMPLE_CREDENTIAL")
+        assertThat(basic).doesNotContain("EXAMPLE_CREDENTIAL")
+        val bearer = Redaction.secrets("authorization=Bearer EXAMPLE_BEARER_VALUE")
+        assertThat(bearer).doesNotContain("EXAMPLE_BEARER_VALUE")
+        val bare = Redaction.secrets("request failed with Bearer EXAMPLE_BEARER_VALUE here")
+        assertThat(bare).isEqualTo("request failed with Bearer <redacted> here")
+    }
+
+    @Test fun `secrets does not touch words that merely contain a key`() {
+        assertThat(Redaction.secrets("bypass: enabled, compass: north"))
+            .isEqualTo("bypass: enabled, compass: north")
+    }
+
+    @Test fun `secretsAndPaths strips paths that contain spaces`() {
+        assertThat(Redaction.secretsAndPaths("failed at /storage/emulated/0/My Photos/Trip 1/a b.jpg"))
+            .isEqualTo("failed at <path>")
+        assertThat(Redaction.secretsAndPaths("open /sdcard/My Docs/x.txt: permission denied"))
+            .isEqualTo("open <path>: permission denied")
+        assertThat(Redaction.secretsAndPaths("""copy "/data/user/0/My App/f" failed"""))
+            .isEqualTo("""copy "<path>" failed""")
+    }
 }

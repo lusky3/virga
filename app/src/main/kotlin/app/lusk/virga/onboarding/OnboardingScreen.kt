@@ -35,6 +35,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,11 +81,9 @@ fun OnboardingScreen(
         battery = 2,
         notif = if (notifPresent) 3 else -1,
     )
-    // First-launch crash-reporting consent. Initial state follows the flavor:
-    // opt-out (on) for github, opt-in (off) for play. Persisted on completion.
-    var crashConsent by remember {
-        mutableStateOf(app.lusk.virga.BuildConfig.CRASH_REPORTING_DEFAULT_ON)
-    }
+    // First-launch crash-reporting consent. Always starts off; only the switch on the
+    // consent page turns it on. rememberSaveable so a rotation keeps the choice.
+    var crashConsent by rememberSaveable { mutableStateOf(false) }
 
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
@@ -198,8 +197,9 @@ fun OnboardingScreen(
                         scope.launch { pagerState.animateScrollToPage(page - 1) }
                     }) { Text(stringResource(R.string.onboarding_btn_back)) }
                 } else {
+                    // Skip always means "no" to crash reporting, whatever the switch says.
                     TextButton(onClick = {
-                        viewModel.completeOnboarding(crashConsent); onFinished()
+                        viewModel.completeOnboarding(crashReportingEnabled = false); onFinished()
                     }) { Text(stringResource(R.string.onboarding_btn_skip)) }
                 }
 
@@ -283,8 +283,7 @@ private fun PageContent(title: String, body: String, statusHint: String? = null)
 
 /**
  * Crash-reporting consent page (github/play only). Same layout as [PageContent] plus a
- * Switch the user toggles; the initial state is the flavor default (opt-out on github,
- * opt-in on play) and the choice is persisted when onboarding completes.
+ * Switch the user toggles; it starts off in every flavor and the choice is persisted when onboarding completes.
  */
 @Composable
 private fun CrashConsentPage(

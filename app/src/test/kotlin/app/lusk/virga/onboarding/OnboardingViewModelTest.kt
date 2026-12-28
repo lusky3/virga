@@ -56,4 +56,27 @@ class OnboardingViewModelTest {
         advanceUntilIdle()
         coVerify(exactly = 1) { repository.setOnboardingComplete(true) }
     }
+
+    @Test
+    fun completeOnboarding_defaultsCrashReportingToOff() = runTest(dispatcher) {
+        // Skip calls completeOnboarding with no consent argument: it must never turn
+        // reporting on. On fdroid nothing is written at all.
+        val vm = OnboardingViewModel(repository)
+        vm.completeOnboarding()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { repository.setCrashReportingEnabled(true) }
+        if (app.lusk.virga.BuildConfig.CRASH_REPORTING_AVAILABLE) {
+            coVerify(exactly = 1) { repository.setCrashReportingEnabled(false) }
+        }
+    }
+
+    @Test
+    fun completeOnboarding_savesAnExplicitYes() = runTest(dispatcher) {
+        val vm = OnboardingViewModel(repository)
+        vm.completeOnboarding(crashReportingEnabled = true)
+        advanceUntilIdle()
+        if (app.lusk.virga.BuildConfig.CRASH_REPORTING_AVAILABLE) {
+            coVerify(exactly = 1) { repository.setCrashReportingEnabled(true) }
+        }
+    }
 }

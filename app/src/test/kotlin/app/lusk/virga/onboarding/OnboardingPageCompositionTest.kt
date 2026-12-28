@@ -314,15 +314,14 @@ class OnboardingPageCompositionTest {
         composeRule.advanceThroughPermissionPage()
         composeRule.advanceThroughPermissionPage()
 
-        // The consent page is now showing; its Switch starts at the flavor default.
+        // The consent page is now showing; its Switch starts off in every flavor.
         composeRule.onNodeWithText("Help improve Virga").assertIsDisplayed()
-        val startedOn = app.lusk.virga.BuildConfig.CRASH_REPORTING_DEFAULT_ON
         val toggle = composeRule.onNode(isToggleable())
-        if (startedOn) toggle.assertIsOn() else toggle.assertIsOff()
+        toggle.assertIsOff()
 
         // Tapping the Switch exercises the onToggle callback and flips the state.
         toggle.performClick()
         composeRule.waitForIdle()
-        if (startedOn) toggle.assertIsOff() else toggle.assertIsOn()
+        toggle.assertIsOn()
     }
 }
