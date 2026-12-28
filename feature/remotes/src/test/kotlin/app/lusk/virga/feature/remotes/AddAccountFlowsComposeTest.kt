@@ -34,7 +34,6 @@ import app.lusk.virga.core.rclone.oauth.OAuthConfig
 import app.lusk.virga.core.rclone.oauth.OAuthProviders
 import app.lusk.virga.core.rclone.oauth.OAuthStore
 import com.google.common.truth.Truth.assertThat
-import com.google.common.truth.Truth.assertWithMessage
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -313,8 +312,7 @@ class AddAccountFlowsComposeTest {
         composeRule.onNodeWithText("pass").performScrollTo().requestFocus()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("pass").assertIsFocused()
-        assertWithMessage("draft after focusing pass: ${vm.uiState.value.addDraft}")
-            .that(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
+        assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
         composeRule.onNodeWithText("pass").performTextInput("EXAMPLE_CRED_ROTATE")
         composeRule.waitForIdle()
 
