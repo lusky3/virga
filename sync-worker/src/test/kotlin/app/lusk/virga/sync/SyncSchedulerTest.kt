@@ -397,6 +397,8 @@ class SyncSchedulerTest {
     fun syncNow_override_leavesTheTaskSettingsAlone() {
         val task = task(id = 205, intervalMinutes = null, wifiOnly = true)
         startNow(task, SyncOrigin.OVERRIDE)
+        // The one-off override is done (or cancelled); the next ask follows the task again.
+        runBlocking { scheduler.cancelRun(205) }
 
         runBlocking { scheduler.syncNow(205, SyncOrigin.REQUESTED) }
 
