@@ -12,6 +12,7 @@ import app.lusk.virga.core.common.model.SyncProgress
 import app.lusk.virga.core.common.model.SyncRun
 import app.lusk.virga.core.common.model.SyncTask
 import app.lusk.virga.sync.SyncProgressMonitor
+import app.lusk.virga.sync.SyncOrigin
 import app.lusk.virga.sync.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,6 +57,8 @@ data class SyncTasksUiState(
     val unresolvedConflictCount: Int = 0,
     /** True when any task has a RUNNING/QUEUED run (drives sync-all → cancel-all). */
     val anyRunActive: Boolean = false,
+    /** Tasks whose sync is queued and waiting for Wi-Fi, charging or quiet hours to end. */
+    val waitingIds: Set<Long> = emptySet(),
     /** Derived overall status for the home header hero (BRAND §10). */
     val homeStatus: HomeStatus = HomeStatus.Idle,
     /** Total bytes transferred across all lifetime runs (from StatsRepository). */
@@ -99,11 +103,13 @@ class SyncTasksViewModel @Inject constructor(
                 conflictRepository.unresolved,
             ) { tasks, runs, conflicts -> Triple(tasks, runs, conflicts) },
             combine(
-                _controls,
-                _message,
-                statsRepository.stats,
-            ) { controls, msg, stats -> Triple(controls, msg, stats) },
-        ) { (tasks, runs, conflicts), (controls, msg, stats) ->
+                combine(_controls, _message, statsRepository.stats) { controls, msg, stats ->
+                    Triple(controls, msg, stats)
+                },
+                progressMonitor.waitingTaskIds(),
+            ) { (controls, msg, stats), waiting -> Pair(Triple(controls, msg, stats), waiting) },
+        ) { (tasks, runs, conflicts), (aux, waiting) ->
+            val (controls, msg, stats) = aux
             val latestRuns = runs
                 .groupBy { it.taskId }
                 .mapValues { (_, v) -> v.maxBy { it.startedAtEpochMs } }
@@ -128,6 +134,7 @@ class SyncTasksViewModel @Inject constructor(
                 anyRunActive = latestRuns.values.any {
                     it.status == SyncStatus.RUNNING || it.status == SyncStatus.QUEUED
                 },
+                waitingIds = waiting,
                 homeStatus = deriveHomeStatus(tasks, latestRuns),
                 lifetimeBytes = stats.totalBytesTransferred,
                 lifetimeRuns = stats.totalRuns,
@@ -187,10 +194,34 @@ class SyncTasksViewModel @Inject constructor(
 
     // --- Single-task actions -----------------------------------------------------
 
+    private val confirmGate = SyncConfirmGate(scheduler)
+
+    /** Set while the app is asking whether to sync although a Wi-Fi or charging setting is not met. */
+    val pendingSync: StateFlow<PendingSync?> = confirmGate.pending
+
+    /** Starts a sync, or asks first when the task's Wi-Fi-only or charging-only setting is not met. */
     fun syncNow(taskId: Long) {
-        scheduler.syncNow(taskId)
-        _message.value = context.getString(R.string.sync_tasks_msg_sync_started)
+        viewModelScope.launch {
+            val task = taskRepository.getTask(taskId)
+            if (task != null && !confirmGate.needsConfirmation(listOf(task))) {
+                scheduler.syncNow(taskId, SyncOrigin.REQUESTED)
+                _message.value = context.getString(R.string.sync_tasks_msg_sync_started)
+            }
+        }
     }
+
+    /** The user said yes to the question in [pendingSync]: run it once, settings untouched. */
+    fun confirmPendingSync() {
+        viewModelScope.launch {
+            val count = confirmGate.confirm()
+            if (count > 0) _message.value = startedMessage(count)
+        }
+    }
+
+    fun dismissPendingSync() = confirmGate.dismiss()
+
+    private fun startedMessage(count: Int): String =
+        context.resources.getQuantityString(R.plurals.sync_tasks_msg_syncing, count, count)
 
     /** Stops the current run of [taskId] and keeps its schedule. */
     fun cancelSync(taskId: Long) {
@@ -226,12 +257,16 @@ class SyncTasksViewModel @Inject constructor(
 
     /** Run every enabled task now. */
     fun syncAllEnabled() = viewModelScope.launch {
-        // Enqueue + count in one read so the message can't disagree with what ran.
-        val enabledCount = scheduler.syncAllEnabled()
-        _message.value = if (enabledCount == 0) {
-            context.getString(R.string.sync_tasks_msg_no_enabled_tasks)
-        } else {
-            context.resources.getQuantityString(R.plurals.sync_tasks_msg_syncing, enabledCount, enabledCount)
+        val enabled = taskRepository.tasks.first().filter { it.enabled }
+        // One question for the whole batch, not one per task.
+        if (!confirmGate.needsConfirmation(enabled, syncAll = true)) {
+            // Enqueue + count in one read so the message can't disagree with what ran.
+            val enabledCount = scheduler.syncAllEnabled(SyncOrigin.REQUESTED)
+            _message.value = if (enabledCount == 0) {
+                context.getString(R.string.sync_tasks_msg_no_enabled_tasks)
+            } else {
+                startedMessage(enabledCount)
+            }
         }
     }
 
@@ -276,10 +311,16 @@ class SyncTasksViewModel @Inject constructor(
     fun clearSelection() = _controls.update { it.copy(selected = emptySet()) }
 
     fun bulkRun() {
-        val ids = _controls.value.selected
-        ids.forEach { scheduler.syncNow(it) }
-        _message.value = context.resources.getQuantityString(R.plurals.sync_tasks_msg_syncing, ids.size, ids.size)
+        val ids = _controls.value.selected.toList()
         clearSelection()
+        viewModelScope.launch {
+            val tasks = ids.mapNotNull { taskRepository.getTask(it) }
+            // One question for the whole selection, not one per task.
+            if (!confirmGate.needsConfirmation(tasks)) {
+                tasks.forEach { scheduler.syncNow(it.id, SyncOrigin.REQUESTED) }
+                _message.value = startedMessage(tasks.size)
+            }
+        }
     }
 
     fun bulkSetEnabled(enabled: Boolean) = viewModelScope.launch {

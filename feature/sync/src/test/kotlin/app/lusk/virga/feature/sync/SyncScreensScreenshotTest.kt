@@ -199,7 +199,10 @@ class SyncScreensScreenshotTest {
         val conflictRepo: ConflictRepository = mockk(relaxed = true) { every { unresolved } returns flowOf(conflicts) }
         val statsRepo: StatsRepository = mockk(relaxed = true) { every { stats } returns flowOf(LifetimeStats()) }
         val scheduler: SyncScheduler = mockk(relaxed = true)
-        val monitor: SyncProgressMonitor = mockk(relaxed = true) { every { progressFor(any()) } returns flowOf(null) }
+        val monitor: SyncProgressMonitor = mockk(relaxed = true) {
+                every { progressFor(any()) } returns flowOf(null)
+                every { waitingTaskIds() } returns flowOf(emptySet())
+            }
         return SyncTasksViewModel(context, taskRepo, historyRepo, conflictRepo, statsRepo, scheduler, monitor)
     }
 
@@ -296,7 +299,10 @@ class SyncScreensScreenshotTest {
         val taskRepo: SyncTaskRepository = mockk(relaxed = true) { every { task(any()) } returns flowOf(task1) }
         val historyRepo: SyncHistoryRepository = mockk(relaxed = true) { every { runsForTask(any()) } returns flowOf(emptyList()) }
         val scheduler: SyncScheduler = mockk(relaxed = true)
-        val monitor: SyncProgressMonitor = mockk(relaxed = true) { every { progressFor(any()) } returns flowOf(null) }
+        val monitor: SyncProgressMonitor = mockk(relaxed = true) {
+                every { progressFor(any()) } returns flowOf(null)
+                every { waitingTaskIds() } returns flowOf(emptySet())
+            }
         val dryRun: DryRunUseCase = mockk(relaxed = true)
         val checkUseCase: CheckUseCase = mockk(relaxed = true)
         val viewModel = SyncTaskSummaryViewModel(taskRepo, historyRepo, scheduler, monitor, dryRun, checkUseCase)

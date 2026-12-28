@@ -67,7 +67,7 @@ internal class FolderWatchSet(
         debounceJobs[taskId] = s.launch(confinement) {
             runCatching {
                 delay(FOLDER_DEBOUNCE_MS)
-                scheduler.syncNow(taskId)
+                scheduler.syncNow(taskId, SyncOrigin.AUTOMATIC)
             }.onFailure { e ->
                 if (e is CancellationException) throw e
                 Log.w(TAG, "folder-change trigger failed for task $taskId", e)

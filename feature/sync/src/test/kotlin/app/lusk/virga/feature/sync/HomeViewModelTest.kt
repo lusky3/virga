@@ -10,12 +10,13 @@ import app.lusk.virga.core.data.RemoteRepository
 import app.lusk.virga.core.data.StatsRepository
 import app.lusk.virga.core.data.SyncHistoryRepository
 import app.lusk.virga.core.data.SyncTaskRepository
+import app.lusk.virga.sync.SyncCondition
+import app.lusk.virga.sync.SyncOrigin
 import app.lusk.virga.sync.SyncScheduler
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -48,7 +49,9 @@ class HomeViewModelTest {
     private val remoteRepository: RemoteRepository = mockk(relaxed = true) {
         every { remotes } returns remotesFlow
     }
-    private val scheduler: SyncScheduler = mockk(relaxed = true)
+    private val scheduler: SyncScheduler = mockk(relaxed = true) {
+        every { unmetConditions(any()) } returns emptySet()
+    }
 
     private fun viewModel() =
         HomeViewModel(taskRepository, historyRepository, statsRepository, remoteRepository, scheduler)
@@ -175,8 +178,55 @@ class HomeViewModelTest {
         vm.backUpNow()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { scheduler.syncAllEnabled() }
-        verify(exactly = 0) { scheduler.syncNow(any()) }
+        coVerify(exactly = 1) { scheduler.syncAllEnabled(SyncOrigin.REQUESTED) }
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
+    }
+
+    @Test
+    fun backUpNow_conditionNotMetForSeveralTasks_asksOnceAndStartsNothing() = runTest(mainDispatcher.dispatcher) {
+        tasksFlow.value = listOf(task(id = 1L), task(id = 2L))
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
+        val vm = viewModel()
+
+        vm.backUpNow()
+        advanceUntilIdle()
+
+        assertThat(vm.pendingSync.value)
+            .isEqualTo(PendingSync(listOf(1L, 2L), setOf(SyncCondition.WIFI), syncAll = true))
+        coVerify(exactly = 0) { scheduler.syncAllEnabled(any()) }
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
+    }
+
+    @Test
+    fun confirmPendingSync_runsSyncAllOnceOverridingTheSettings() = runTest(mainDispatcher.dispatcher) {
+        tasksFlow.value = listOf(task(id = 1L), task(id = 2L))
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.CHARGING)
+        val vm = viewModel()
+        vm.backUpNow()
+        advanceUntilIdle()
+
+        vm.confirmPendingSync()
+        advanceUntilIdle()
+
+        // Through syncAll so the tag and the task order are kept.
+        coVerify(exactly = 1) { scheduler.syncAllEnabled(SyncOrigin.OVERRIDE) }
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
+        assertThat(vm.pendingSync.value).isNull()
+    }
+
+    @Test
+    fun dismissPendingSync_startsNothing() = runTest(mainDispatcher.dispatcher) {
+        tasksFlow.value = listOf(task(id = 1L))
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
+        val vm = viewModel()
+        vm.backUpNow()
+        advanceUntilIdle()
+
+        vm.dismissPendingSync()
+        advanceUntilIdle()
+
+        assertThat(vm.pendingSync.value).isNull()
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
     }
 
     @Test
@@ -187,7 +237,7 @@ class HomeViewModelTest {
         vm.backUpNow()
         advanceUntilIdle()
 
-        verify(exactly = 0) { scheduler.syncNow(any()) }
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
     }
 
     // --- helpers -----------------------------------------------------------

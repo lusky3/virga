@@ -89,6 +89,7 @@ class SyncTaskSummaryDialogTest {
         val scheduler: SyncScheduler = mockk(relaxed = true)
         val monitor: SyncProgressMonitor = mockk(relaxed = true) {
             every { progressFor(any()) } returns flowOf(null)
+            every { waitingTaskIds() } returns flowOf(emptySet())
         }
         val checkUseCase: CheckUseCase = mockk(relaxed = true) {
             every { isAvailableFor(any()) } returns true
@@ -181,7 +182,10 @@ class SyncTaskSummaryDialogTest {
             taskRepo,
             historyRepo,
             mockk(relaxed = true),
-            mockk(relaxed = true) { every { progressFor(any()) } returns flowOf(null) },
+            mockk(relaxed = true) {
+                every { progressFor(any()) } returns flowOf(null)
+                every { waitingTaskIds() } returns flowOf(emptySet())
+            },
             dryRunUseCase,
             checkUseCase,
         )
@@ -226,7 +230,10 @@ class SyncTaskSummaryDialogTest {
             mockk(relaxed = true) { every { task(any()) } returns flowOf(task) },
             mockk(relaxed = true) { every { runsForTask(any()) } returns flowOf(emptyList()) },
             mockk(relaxed = true),
-            mockk(relaxed = true) { every { progressFor(any()) } returns flowOf(null) },
+            mockk(relaxed = true) {
+                every { progressFor(any()) } returns flowOf(null)
+                every { waitingTaskIds() } returns flowOf(emptySet())
+            },
             mockk(relaxed = true) { every { isAvailableFor(any()) } returns true },
             checkUseCase,
         )

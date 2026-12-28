@@ -4,7 +4,6 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -18,7 +17,9 @@ import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 /**
  * Schedules sync tasks with WorkManager. Periodic tasks honour the 15-minute
@@ -49,32 +50,71 @@ class SyncScheduler @Inject constructor(
     /** Clock seam for tests that need to start a calendar run "at its due time". */
     internal var nowMs: () -> Long = { System.currentTimeMillis() }
 
-    /** Enqueues an immediate one-time sync of [taskId] with per-task backoff if available. */
-    fun syncNow(taskId: Long) {
-        syncNow(taskId, backoffSeconds = DEFAULT_BACKOFF_SECONDS, backoffExponential = true)
+    /** Device state probe; a seam so tests can state what the device is doing. */
+    internal var conditions: (SyncTask) -> Set<SyncCondition> = DeviceConditions(context)::unmet
+
+    /** The task settings (Wi-Fi only, charging only) that the device does not meet now. */
+    fun unmetConditions(task: SyncTask): Set<SyncCondition> = conditions(task)
+
+    /**
+     * Enqueues an immediate one-time sync of [taskId]. The task's Wi-Fi, charging and
+     * storage settings are attached as WorkManager constraints, so the run waits until they
+     * are met; [origin] decides what is left out (see [SyncOrigin]).
+     */
+    suspend fun syncNow(taskId: Long, origin: SyncOrigin) {
+        val task = taskRepository.getTask(taskId) ?: return
+        enqueueNow(task, origin, emptySet())
     }
 
-    /** Internal overload used by [syncAll] when the task is already loaded. */
-    internal fun syncNow(
-        taskId: Long,
-        backoffSeconds: Long,
-        backoffExponential: Boolean,
-        tags: Set<String> = emptySet(),
-    ) {
-        val policy = if (backoffExponential) BackoffPolicy.EXPONENTIAL else BackoffPolicy.LINEAR
+    private suspend fun enqueueNow(task: SyncTask, origin: SyncOrigin, tags: Set<String>) {
+        val policy = if (task.backoffExponential) BackoffPolicy.EXPONENTIAL else BackoffPolicy.LINEAR
         val builder = OneTimeWorkRequestBuilder<SyncWorker>()
-            .addTag(taskTag(taskId))
-            .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to taskId, SyncWorker.KEY_MANUAL to true))
-            .setBackoffCriteria(policy, backoffSeconds, TimeUnit.SECONDS)
+            .addTag(taskTag(task.id))
+            .addTag(TAG_MANUAL_RUN)
+            .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to task.id, SyncWorker.KEY_MANUAL to true))
+            .setConstraints(task.constraintsFor(origin))
+            .setBackoffCriteria(policy, task.backoffSeconds, TimeUnit.SECONDS)
+        if (origin == SyncOrigin.AUTOMATIC) {
+            builder.addTag(TAG_AUTOMATIC_RUN)
+            // Quiet hours apply to automatic triggers: hold the run until the window ends
+            // rather than dropping it.
+            val delayMs = quietHoursDelayMs()
+            if (delayMs > 0) builder.setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+        }
         tags.forEach { builder.addTag(it) }
-        workManager.enqueueUniqueWork(
-            uniqueName(taskId) + "_now",
-            // KEEP, not REPLACE: a second "Sync now" (double-tap, or "sync all" while
-            // one is running) must NOT cancel the in-flight transfer and record it as
-            // failed. If a manual sync is already queued/running for this task, keep it.
-            ExistingWorkPolicy.KEEP,
-            builder.build(),
-        )
+        val name = uniqueName(task.id) + "_now"
+        workManager.enqueueUniqueWork(name, existingPolicyFor(name, origin), builder.build())
+    }
+
+    /**
+     * KEEP for a sync that is already running (a double tap or "sync all" must not cancel
+     * the transfer and record it as failed) and for automatic triggers, which must never
+     * replace what the user asked for. A request that is still waiting is replaced only by
+     * a less strict one (confirming "sync anyway", or a user request over an automatic one
+     * held for quiet hours); a same-or-stricter repeat keeps it, so a second tap never
+     * restarts a run that is about to start.
+     */
+    private suspend fun existingPolicyFor(name: String, origin: SyncOrigin): ExistingWorkPolicy {
+        if (origin == SyncOrigin.AUTOMATIC) return ExistingWorkPolicy.KEEP
+        // The query is a blocking future; callers may be on the main thread.
+        val live = withContext(Dispatchers.IO) {
+            workManager.getWorkInfosForUniqueWork(name).get().filter { !it.state.isFinished }
+        }
+        if (live.isEmpty()) return ExistingWorkPolicy.REPLACE
+        // Replaceable when it is less strict than what waits: an override replaces any waiting
+        // request, and a user request replaces a waiting automatic one (which may be held for
+        // quiet hours). The check and the enqueue are not atomic; if the run starts in
+        // between, REPLACE would cancel it, so only replace work that is still waiting.
+        val allWaiting = live.all {
+            it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.BLOCKED
+        }
+        val lessStrict = origin == SyncOrigin.OVERRIDE || live.all { TAG_AUTOMATIC_RUN in it.tags }
+        return if (allWaiting && lessStrict) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+    }
+
+    private suspend fun quietHoursDelayMs(): Long {
+        val now = nowMs()
+        return applyQuietHours(now, ZoneId.systemDefault()) - now
     }
 
     /**
@@ -95,7 +135,7 @@ class SyncScheduler @Inject constructor(
      *
      * Returns the number of tasks enqueued.
      */
-    suspend fun syncAll(groupTag: String? = null): Int {
+    suspend fun syncAll(groupTag: String? = null, origin: SyncOrigin = SyncOrigin.REQUESTED): Int {
         val enabled = taskRepository.tasks.first().filter { it.enabled }
         val filtered = if (groupTag != null) enabled.filter { it.groupTag == groupTag } else enabled
         val sorted = filtered.sortedWith(compareBy({ it.sortOrder }, { it.id }))
@@ -103,7 +143,7 @@ class SyncScheduler @Inject constructor(
             add(TAG_SYNC_ALL)
             if (groupTag != null) add("$TAG_SYNC_GROUP_PREFIX$groupTag")
         }
-        sorted.forEach { syncNow(it.id, it.backoffSeconds, it.backoffExponential, tags) }
+        sorted.forEach { enqueueNow(it, origin, tags) }
         return sorted.size
     }
 
@@ -125,7 +165,8 @@ class SyncScheduler @Inject constructor(
      * many were enqueued. Delegates to [syncAll] with no group filter so all
      * callers continue to work without changes.
      */
-    suspend fun syncAllEnabled(): Int = syncAll(groupTag = null)
+    suspend fun syncAllEnabled(origin: SyncOrigin = SyncOrigin.REQUESTED): Int =
+        syncAll(groupTag = null, origin = origin)
 
     /**
      * (Re)registers the schedule for a task, or cancels it if manual/disabled.
@@ -272,6 +313,8 @@ class SyncScheduler @Inject constructor(
      */
     private suspend fun applyQuietHours(candidateMs: Long, zone: ZoneId): Long {
         val prefs = runCatching { preferencesRepository.preferences.first() }
+            // A cancelled caller must stop here, not carry on and enqueue work.
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             .getOrNull() ?: return candidateMs
         if (!prefs.quietHoursEnabled) return candidateMs
         return SyncSchedule.shiftPastBlackout(
@@ -332,18 +375,12 @@ class SyncScheduler @Inject constructor(
         "$wifiOnly-$requiresCharging-${policy.ordinal}-$backoffSeconds-$scheduleDaysMask-" +
             "${scheduleTimes.hashCode()}-$scheduleHour-$scheduleMinute"
 
-    private fun SyncTask.toConstraints(): Constraints = Constraints.Builder()
-        .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
-        .setRequiresCharging(requiresCharging)
-        .setRequiresStorageNotLow(true)
-        .build()
+    private fun SyncTask.toConstraints(): Constraints = constraintsFor(SyncOrigin.REQUESTED)
 
     private fun uniqueName(taskId: Long): String = SyncWorker.UNIQUE_PREFIX + taskId
 
     private companion object {
         const val MIN_INTERVAL_MINUTES = 15
-        /** Fallback backoff for syncNow(taskId) callers that don't have a task object. */
-        const val DEFAULT_BACKOFF_SECONDS = 30L
         /** Prefix for per-group tags: "syncgroup:<groupTag>". */
         const val TAG_SYNC_GROUP_PREFIX = "syncgroup:"
     }

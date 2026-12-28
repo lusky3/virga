@@ -10,6 +10,7 @@ import app.lusk.virga.core.common.model.SyncRun
 import app.lusk.virga.core.common.model.SyncStatus
 import app.lusk.virga.core.data.SyncHistoryRepository
 import app.lusk.virga.core.data.SyncTaskRepository
+import app.lusk.virga.sync.SyncOrigin
 import app.lusk.virga.sync.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -99,8 +100,9 @@ class SyncHistoryViewModel @Inject constructor(
         historyRepository.clearAll()
     }
 
+    /** Retry follows the task's Wi-Fi and charging settings and waits until they are met. */
     fun retryRun(run: SyncRun) {
-        scheduler.syncNow(run.taskId)
+        viewModelScope.launch { scheduler.syncNow(run.taskId, SyncOrigin.REQUESTED) }
     }
 
     suspend fun exportRows(): List<SyncRunRow> =

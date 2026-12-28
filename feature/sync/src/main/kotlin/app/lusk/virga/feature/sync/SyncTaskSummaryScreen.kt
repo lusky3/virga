@@ -77,6 +77,12 @@ fun SyncTaskSummaryScreen(
     val dryRun by viewModel.dryRun.collectAsStateWithLifecycle()
     val checkState by viewModel.checkState.collectAsStateWithLifecycle()
     var showDelete by remember { mutableStateOf(false) }
+    val pendingSync by viewModel.pendingSync.collectAsStateWithLifecycle()
+    SyncConfirmDialog(
+        pending = pendingSync,
+        onConfirm = viewModel::confirmPendingSync,
+        onDismiss = viewModel::dismissPendingSync,
+    )
 
     val task = state.task
     Scaffold(
@@ -108,6 +114,7 @@ fun SyncTaskSummaryScreen(
                 task = task,
                 runs = state.runs,
                 liveProgress = state.liveProgress,
+                waiting = state.waiting,
                 previewAvailable = viewModel.previewAvailable(),
                 previewRunning = dryRun.running,
                 verify = VerifyActionState(
@@ -347,6 +354,7 @@ private fun SummaryContent(
     task: SyncTask,
     runs: List<SyncRun>,
     liveProgress: SyncProgress?,
+    waiting: Boolean,
     previewAvailable: Boolean,
     previewRunning: Boolean,
     verify: VerifyActionState,
@@ -359,7 +367,7 @@ private fun SummaryContent(
     onDelete: () -> Unit,
 ) {
     val latest = runs.maxByOrNull { it.startedAtEpochMs }
-    val isActive = latest?.status == SyncStatus.RUNNING || latest?.status == SyncStatus.QUEUED
+    val isActive = waiting || latest?.status == SyncStatus.RUNNING || latest?.status == SyncStatus.QUEUED
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -378,6 +386,13 @@ private fun SummaryContent(
             if (liveProgress != null) {
                 Spacer(Modifier.height(VirgaSpacing.md))
                 LiveSyncPanel(progress = liveProgress)
+            } else if (waiting) {
+                Spacer(Modifier.height(VirgaSpacing.md))
+                Text(
+                    text = stringResource(R.string.sync_task_waiting_note),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             ToggleRow(
                 label = stringResource(R.string.sync_summary_enabled),

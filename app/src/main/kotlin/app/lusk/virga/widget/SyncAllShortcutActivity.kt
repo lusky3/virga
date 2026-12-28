@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import app.lusk.virga.R
 import app.lusk.virga.core.designsystem.theme.VirgaTheme
 import app.lusk.virga.lock.AppLockGate
+import app.lusk.virga.sync.SyncOrigin
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +59,7 @@ class SyncAllShortcutActivity : AppCompatActivity() {
                 appContext,
                 VirgaWidgetEntryPoint::class.java,
             )
-            runCatching { entryPoint.syncScheduler().syncAllEnabled() }
+            runCatching { entryPoint.syncScheduler().syncAllEnabled(SyncOrigin.REQUESTED) }
                 .onFailure { Log.w(TAG, "Shortcut sync-all enqueue failed", it) }
         }
     }

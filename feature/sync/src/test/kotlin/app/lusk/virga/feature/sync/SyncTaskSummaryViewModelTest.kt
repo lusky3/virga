@@ -11,6 +11,8 @@ import app.lusk.virga.sync.CheckResult
 import app.lusk.virga.sync.CheckUseCase
 import app.lusk.virga.sync.DryRunResult
 import app.lusk.virga.sync.DryRunUseCase
+import app.lusk.virga.sync.SyncCondition
+import app.lusk.virga.sync.SyncOrigin
 import app.lusk.virga.sync.SyncProgressMonitor
 import app.lusk.virga.sync.SyncScheduler
 import com.google.common.truth.Truth.assertThat
@@ -45,9 +47,13 @@ class SyncTaskSummaryViewModelTest {
     private val historyRepository: SyncHistoryRepository = mockk(relaxed = true) {
         every { runsForTask(any()) } returns runsFlow
     }
-    private val scheduler: SyncScheduler = mockk(relaxed = true)
+    private val scheduler: SyncScheduler = mockk(relaxed = true) {
+        every { unmetConditions(any()) } returns emptySet()
+    }
+    private val waitingFlow = MutableStateFlow<Set<Long>>(emptySet())
     private val progressMonitor: SyncProgressMonitor = mockk(relaxed = true) {
         every { progressFor(any()) } returns progressFlow
+        every { waitingTaskIds() } returns waitingFlow
     }
     private val dryRunUseCase: DryRunUseCase = mockk(relaxed = true)
     private val checkUseCase: CheckUseCase = mockk(relaxed = true)
@@ -135,22 +141,83 @@ class SyncTaskSummaryViewModelTest {
     // --- syncNow / cancelSync use the loaded id ----------------------------
 
     @Test
-    fun syncNow_beforeLoad_doesNothing() {
+    fun syncNow_beforeLoad_doesNothing() = runTest(mainDispatcher.dispatcher) {
         val vm = viewModel()
 
         vm.syncNow()
+        advanceUntilIdle()
 
-        verify(exactly = 0) { scheduler.syncNow(any()) }
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
     }
 
     @Test
-    fun syncNow_afterLoad_triggersSchedulerForLoadedId() {
+    fun syncNow_afterLoad_triggersSchedulerForLoadedId() = runTest(mainDispatcher.dispatcher) {
+        coEvery { taskRepository.getTask(42L) } returns task(id = 42L)
         val vm = viewModel()
 
         vm.load(id = 42L)
         vm.syncNow()
+        advanceUntilIdle()
 
-        verify(exactly = 1) { scheduler.syncNow(42L) }
+        coVerify(exactly = 1) { scheduler.syncNow(42L, SyncOrigin.REQUESTED) }
+    }
+
+    @Test
+    fun syncNow_conditionNotMet_asksFirstAndStartsNothing() = runTest(mainDispatcher.dispatcher) {
+        coEvery { taskRepository.getTask(42L) } returns task(id = 42L)
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
+        val vm = viewModel()
+        vm.load(id = 42L)
+
+        vm.syncNow()
+        advanceUntilIdle()
+
+        assertThat(vm.pendingSync.value).isEqualTo(PendingSync(listOf(42L), setOf(SyncCondition.WIFI)))
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
+    }
+
+    @Test
+    fun confirmPendingSync_runsOnceOverridingTheSettings() = runTest(mainDispatcher.dispatcher) {
+        coEvery { taskRepository.getTask(42L) } returns task(id = 42L)
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.CHARGING)
+        val vm = viewModel()
+        vm.load(id = 42L)
+        vm.syncNow()
+        advanceUntilIdle()
+
+        vm.confirmPendingSync()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { scheduler.syncNow(42L, SyncOrigin.OVERRIDE) }
+        assertThat(vm.pendingSync.value).isNull()
+    }
+
+    @Test
+    fun dismissPendingSync_startsNothing() = runTest(mainDispatcher.dispatcher) {
+        coEvery { taskRepository.getTask(42L) } returns task(id = 42L)
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
+        val vm = viewModel()
+        vm.load(id = 42L)
+        vm.syncNow()
+        advanceUntilIdle()
+
+        vm.dismissPendingSync()
+        advanceUntilIdle()
+
+        assertThat(vm.pendingSync.value).isNull()
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
+    }
+
+    @Test
+    fun uiState_marksTheTaskWaitingWhenItsSyncIsQueued() = runTest(mainDispatcher.dispatcher) {
+        val vm = viewModel()
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+        vm.load(id = 42L)
+        waitingFlow.value = setOf(42L)
+        advanceUntilIdle()
+
+        assertThat(vm.uiState.value.waiting).isTrue()
+        job.cancel()
     }
 
     @Test

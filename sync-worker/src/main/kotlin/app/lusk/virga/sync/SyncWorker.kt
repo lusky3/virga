@@ -71,6 +71,10 @@ open class SyncWorker @AssistedInject constructor(
         if (taskId <= 0) return Result.failure()
         // A manual ("_now") run never re-arms the calendar: only the scheduled worker owns it.
         val isManualRun = inputData.getBoolean(KEY_MANUAL, false)
+        // A one-off started by a folder change or Wi-Fi / charging trigger: not asked for by
+        // the user, so quiet hours still apply when it finally starts (it may have waited
+        // for Wi-Fi or charging past the start of the window).
+        val isAutomaticRun = TAG_AUTOMATIC_RUN in tags
         val task = taskRepository.getTask(taskId) ?: run {
             // The task was deleted (e.g. its remote was removed) but periodic work
             // for it may still be scheduled. Remove all its work so this zombie stops firing,
@@ -94,7 +98,13 @@ open class SyncWorker @AssistedInject constructor(
         // always bypasses quiet hours — user intent. We re-enqueue the calendar
         // next occurrence (which the scheduler will shift past the window), so the
         // schedule is not lost. Return success so WorkManager doesn't retry/backoff.
-        if (!isManualRun && isWithinQuietHours()) {
+        if ((!isManualRun || isAutomaticRun) && isWithinQuietHours()) {
+            if (isAutomaticRun) {
+                // Nothing else will re-queue a one-off automatic run, so keep it pending and
+                // look again later instead of dropping the change that triggered it.
+                Log.i(TAG, "Deferred for quiet hours: task $taskId automatic run retries after the window.")
+                return Result.retry()
+            }
             Log.i(TAG, "Deferred for quiet hours: task $taskId — skipping sync, next occurrence re-queued.")
             return Result.success()
         }
