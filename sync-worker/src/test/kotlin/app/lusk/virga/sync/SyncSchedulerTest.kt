@@ -357,6 +357,39 @@ class SyncSchedulerTest {
         assertThat(infos).hasSize(1)
     }
 
+    // --- Reliable calendar schedules (LUS-72) -----------------------------------
+
+    /** Every WorkInfo this test's SyncWorker requests produced, whatever their unique names. */
+    private fun allSyncWork(): List<WorkInfo> =
+        workManager.getWorkInfosByTag(SyncWorker::class.java.name).get()
+
+    private fun awaitState(id: java.util.UUID, state: WorkInfo.State) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            if (workManager.getWorkInfoById(id).get().state == state) return
+            Thread.sleep(25)
+        }
+        throw AssertionError("Work $id never reached $state: ${workManager.getWorkInfoById(id).get().state}")
+    }
+
+    @Test
+    fun calendarRunFailure_doesNotFailTheNextOccurrence() {
+        // Two calendar occurrences exist for the task (the settings were edited from
+        // 02:00 to 03:00). The earlier one runs and FAILS (no Hilt in a unit test, so the
+        // worker cannot be built). Its failure must not take the other one with it.
+        runBlocking { scheduler.schedule(calendarTask(id = 90, daysMask = 0x7F, hour = 2, minute = 0)) }
+        val first = allSyncWork().single().id
+        runBlocking { scheduler.schedule(calendarTask(id = 90, daysMask = 0x7F, hour = 3, minute = 0)) }
+
+        val driver = androidx.work.testing.WorkManagerTestInitHelper.getTestDriver(context)!!
+        driver.setInitialDelayMet(first)
+        awaitState(first, WorkInfo.State.FAILED)
+
+        val alive = allSyncWork().filter { !it.state.isFinished }
+        assertThat(alive).hasSize(1)
+        assertThat(alive.single().state).isEqualTo(WorkInfo.State.ENQUEUED)
+    }
+
     private fun calendarTask(id: Long, daysMask: Int, hour: Int, minute: Int) = SyncTask(
         id = id,
         name = "cal-$id",
