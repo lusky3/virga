@@ -52,7 +52,7 @@ Define on `:root` (light) and override the surface/text set under
 
 Brand seeds (constant in both themes):
 - `--virga-blue: #1E6FD9;`  `--virga-teal: #1FA8A0;`  `--virga-blue-dark: #0B3C7A;`
-- `--virga-error: #BA1A1A;`  `--virga-success: #2E7D32;`  `--virga-warning: #B26A00;`
+- `--virga-error: #BA1A1A;`  `--virga-success: #2E7D32;`  `--virga-warning: #9C5E00;`
 
 Light surfaces/text (define):
 - `--bg: #F7F9FC;` `--surface: #FFFFFF;` `--surface-2: #EEF3FA;`

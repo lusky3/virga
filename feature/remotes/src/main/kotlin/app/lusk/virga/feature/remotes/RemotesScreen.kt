@@ -49,6 +49,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lusk.virga.core.common.model.Remote
+import app.lusk.virga.core.designsystem.component.hiddenBehindSheet
 import app.lusk.virga.core.designsystem.component.EmptyState
 import app.lusk.virga.core.designsystem.theme.VirgaSpacing
 
@@ -129,6 +130,7 @@ fun RemotesScreen(
 
     val sheetOverlayOpen = state.addSheetOpen || state.editMode != null
     Scaffold(
+        modifier = Modifier.hiddenBehindSheet(sheetOverlayOpen),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.remotes_title)) },

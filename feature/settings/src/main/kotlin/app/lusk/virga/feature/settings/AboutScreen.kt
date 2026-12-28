@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import app.lusk.virga.core.designsystem.component.SettingsLinkRow
 import app.lusk.virga.core.designsystem.component.VirgaBottomSheet
+import app.lusk.virga.core.designsystem.component.hiddenBehindSheet
 import app.lusk.virga.core.designsystem.theme.VirgaSpacing
 import kotlinx.coroutines.launch
 
@@ -88,6 +89,7 @@ fun AboutScreen(
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
+            modifier = Modifier.hiddenBehindSheet(showLicensesSheet),
             topBar = { AboutTopBar(onBack = onBack) },
             snackbarHost = { SnackbarHost(snackbarHostState) },
         ) { padding ->

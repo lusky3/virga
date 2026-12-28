@@ -45,8 +45,8 @@ data class VirgaSemanticColors(
 /**
  * Light-scheme semantic palette.
  *
- * Bases: success = [VirgaSuccess] (#2E7D32), warning = #B26A00 (amber 800-ish),
- * running = [VirgaTeal] (#1FA8A0), info = [VirgaBlue] (#1E6FD9). Containers are
+ * Bases: success = [VirgaSuccess] (#2E7D32), warning = [VirgaWarningAccessible] (#9C5E00),
+ * running = [VirgaTealAccessible] (#00796F), info = [VirgaBlue] (#1E6FD9). Containers are
  * pale tints of each hue; on-container colors are deep, low-lightness shades of
  * the same hue so dark text reads AA on the tint.
  */
@@ -57,12 +57,12 @@ val VirgaLightSemanticColors = VirgaSemanticColors(
     successContainer = Color(0xFFB7F0BC),
     onSuccessContainer = Color(0xFF002106),
     // Warning — vivid amber needs dark content for AA; container is pale amber.
-    warning = Color(0xFFB26A00),
+    warning = VirgaWarningAccessible,
     onWarning = Color.White,
     warningContainer = Color(0xFFFFDDB3),
     onWarningContainer = Color(0xFF2A1700),
     // Running — teal base with white content; pale teal container.
-    running = VirgaTeal,
+    running = VirgaTealAccessible,
     onRunning = Color.White,
     runningContainer = Color(0xFFB6ECE7),
     onRunningContainer = Color(0xFF00201E),

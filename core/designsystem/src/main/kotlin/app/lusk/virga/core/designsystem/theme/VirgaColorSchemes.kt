@@ -33,7 +33,7 @@ val VirgaLightColorScheme: ColorScheme = lightColorScheme(
     onPrimaryContainer = Color(0xFF001A41),       // near-navy text
 
     // Secondary — brand teal.
-    secondary = VirgaTeal,                        // #1FA8A0
+    secondary = VirgaTealAccessible,              // #00796F (AA on white and on cards)
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFB8F0E9),       // pale teal fill
     onSecondaryContainer = Color(0xFF00201D),     // deep teal-black text

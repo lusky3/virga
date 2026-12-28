@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,13 +74,17 @@ internal fun SyncTaskCard(
         else -> VirgaCardState.Default
     }
     val openCd = stringResource(R.string.sync_task_open_cd)
+    val switchCd = stringResource(R.string.sync_task_cd_enabled_switch, task.name)
 
     VirgaCard(
         state = cardState,
         onClick = onClick,
         onLongClick = onLongClick,
         contentPadding = PaddingValues(start = VirgaSpacing.sm, end = VirgaSpacing.xs, top = VirgaSpacing.md, bottom = VirgaSpacing.md),
-        modifier = Modifier.semantics { onClick(label = openCd) { false } },
+        modifier = Modifier.semantics {
+            // The row click toggles selection in selection mode, so only label it "Open task" outside it.
+            if (!inSelectionMode) onClick(label = openCd, action = null)
+        },
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -135,6 +140,9 @@ internal fun SyncTaskCard(
             Switch(
                 checked = task.enabled,
                 onCheckedChange = onToggleEnabled,
+                modifier = Modifier.semantics {
+                    contentDescription = switchCd
+                },
             )
             if (isActiveRun) {
                 IconButton(onClick = onCancelSync) {

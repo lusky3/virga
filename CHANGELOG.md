@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Accessibility: in light mode the green-blue "running" text, the warning amber and the status icons on the Home header now have enough contrast to read. TalkBack can open a sync task from the list. In the file browser, selecting a folder with TalkBack selects it instead of opening it, and each row says whether it is selected. Unlabeled buttons, the on/off switch on each task, the hour and minute buttons and several settings switches now have clear names, and bottom sheets keep TalkBack and keyboard focus inside them and respect "remove animations". The sort menu marks the chosen order with a check mark.
 - Setup on the Google Play version no longer shows a "Storage access not yet granted" page for
   all-files access it never asks for, and the battery page now explains the settings list that
   version really opens.

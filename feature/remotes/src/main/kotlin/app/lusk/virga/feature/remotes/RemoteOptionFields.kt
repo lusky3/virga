@@ -1,6 +1,6 @@
 package app.lusk.virga.feature.remotes
 
-import androidx.compose.foundation.layout.Arrangement
+import app.lusk.virga.core.designsystem.component.ToggleRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,7 +12,6 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,7 +20,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
@@ -97,26 +95,12 @@ private fun OptionField(
 
     when {
         opt.type == "bool" -> {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(labelText, style = MaterialTheme.typography.bodyMedium)
-                    if (opt.help.isNotBlank()) {
-                        Text(
-                            opt.help,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Switch(
-                    checked = current.equals("true", ignoreCase = true),
-                    onCheckedChange = { values[opt.name] = it.toString() },
-                )
-            }
+            ToggleRow(
+                label = labelText,
+                supportingText = opt.help,
+                checked = current.equals("true", ignoreCase = true),
+                onChange = { values[opt.name] = it.toString() },
+            )
         }
 
         opt.examples.isNotEmpty() -> {

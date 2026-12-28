@@ -25,11 +25,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.lusk.virga.core.designsystem.component.ToggleRow
 import app.lusk.virga.core.designsystem.theme.VirgaSpacing
 
 /** Collapsible Advanced section containing BW limits and buffer size. */
@@ -131,16 +130,11 @@ private fun AdvancedTransferFields(form: SyncTaskForm, viewModel: SyncTaskEditVi
 
 @Composable
 private fun AdvancedTierTwoFields(form: SyncTaskForm, viewModel: SyncTaskEditViewModel) {
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.sync_edit_field_checksum)) },
-        supportingContent = { Text(stringResource(R.string.sync_edit_field_checksum_hint)) },
-        trailingContent = {
-            Switch(
-                checked = form.checksum,
-                onCheckedChange = { viewModel.update { f -> f.copy(checksum = it) } },
-            )
-        },
-        modifier = Modifier.fillMaxWidth(),
+    ToggleRow(
+        label = stringResource(R.string.sync_edit_field_checksum),
+        supportingText = stringResource(R.string.sync_edit_field_checksum_hint),
+        checked = form.checksum,
+        onChange = { viewModel.update { f -> f.copy(checksum = it) } },
     )
     OutlinedTextField(
         value = form.backupDir,
