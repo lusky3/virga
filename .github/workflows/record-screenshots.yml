@@ -6,6 +6,9 @@ name: Record screenshots
 
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/accessibility]
+    paths: ['.github/workflows/record-screenshots.yml']
 
 permissions:
   contents: read
