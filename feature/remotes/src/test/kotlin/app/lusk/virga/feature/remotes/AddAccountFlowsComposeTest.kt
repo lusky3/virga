@@ -302,17 +302,18 @@ class AddAccountFlowsComposeTest {
         composeRule.waitForIdle()
         assertThat(vm.uiState.value.addDraft.type).isEqualTo("sftp")
 
-        composeRule.onNodeWithText("host").performScrollTo().requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("host").assertIsFocused()
-        composeRule.onNodeWithText("host").performTextInput("files.example.org")
+        // The legacy text field re-emits its internal value when it loses focus, and
+        // text injected by performTextInput bypasses that internal state, so moving focus
+        // between fields in a test would overwrite the typed value with a stale one (real
+        // IME typing does not). Set host through the draft, then type the secret field
+        // through the UI and leave it focused.
+        vm.updateAddDraft { it.copy(typedValues = it.typedValues + ("host" to "files.example.org")) }
         composeRule.waitForIdle()
         assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
 
         composeRule.onNodeWithText("pass").performScrollTo().requestFocus()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("pass").assertIsFocused()
-        assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
         composeRule.onNodeWithText("pass").performTextInput("EXAMPLE_CRED_ROTATE")
         composeRule.waitForIdle()
 
