@@ -63,8 +63,6 @@ internal class DaemonOAuthFlow(
     private val onAccountAdded: (remoteName: String, sessionId: Long) -> Unit = { _, _ -> },
     /** Supplies the active Add-sheet session ID when [start] begins. */
     private val currentAddSessionId: () -> Long = { 0L },
-    /** Supplies existing remote names before [start] so failed adds never delete pre-existing remotes. */
-    private val existingRemoteNames: () -> Set<String> = { emptySet() },
 ) {
 
     /** String resolution stays with the VM, which owns the Android Context. */
@@ -80,7 +78,6 @@ internal class DaemonOAuthFlow(
         val request: DaemonOAuthStartRequest,
         val addSessionId: Long,
         val runId: Long,
-        val existedBefore: Boolean,
     )
 
     private var orchestrator: DaemonOAuthOrchestrator? = null
@@ -112,8 +109,7 @@ internal class DaemonOAuthFlow(
         val addSessionId = request.addSessionId ?: currentAddSessionId()
         if (!acceptStart(request)) return
         val runId = ++latestRunId
-        val existedBefore = request.name.trim() in existingRemoteNames()
-        val ctx = RunContext(request, addSessionId, runId, existedBefore)
+        val ctx = RunContext(request, addSessionId, runId)
         transient.update { it.copy(oauthInProgress = true, message = null) }
         activeJob = scope.launch { executeRun(ctx, this) }
     }
@@ -253,13 +249,13 @@ internal class DaemonOAuthFlow(
         }
     }
 
-    private suspend fun handleNonComplete(
+    private fun handleNonComplete(
         terminal: DaemonOAuthOrchestrator.State,
         ctx: RunContext,
     ) {
-        if (!ctx.request.isReauth && !ctx.existedBefore) {
-            runCatching { repository.deleteRemote(ctx.request.name.trim()) }
-        }
+        // runOAuthBlock already threw DaemonOAuthAbort out of withDaemonForOAuth so
+        // the engine discards the working config copy without touching any persisted
+        // remote or its sync tasks; never call deleteRemote by name here.
         if (ctx.request.isReauth) onReauthComplete(ctx.request.name.trim(), false)
         val msg = when (terminal) {
             is DaemonOAuthOrchestrator.State.Failed -> terminal.message

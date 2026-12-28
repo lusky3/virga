@@ -24,6 +24,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -820,24 +821,33 @@ class AddAccountRoutingViewModelTest {
         }
 
     @Test
-    fun `cancelled daemon add with existing remote name does not delete the existing remote`() =
+    fun `failed daemon add when existing remote loads late relies on rollback without deleting`() =
         runTest(mainDispatcher.dispatcher) {
-            remotesFlow.value = listOf(Remote("drive1", "drive"))
-            val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(DaemonOAuthOrchestrator.State.Cancelled)
+            val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(DaemonOAuthOrchestrator.State.Starting)
             val orchestrator: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) {
                 every { state } returns states
             }
+            var persistedWorkingConfig = false
             coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
-                firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+                val res = firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+                persistedWorkingConfig = true
+                res
             }
             val vm = createViewModel(fdroidBlankConfig())
             vm.daemonOAuthOrchestratorFactory = { orchestrator }
             val collector = backgroundScope.launch { vm.uiState.collect {} }
             advanceUntilIdle()
 
+            // Start OAuth while remotesFlow is still empty (late load).
             vm.startDaemonOAuth(type = "drive", name = "drive1")
+            runCurrent()
+            remotesFlow.value = listOf(Remote("drive1", "drive"))
+            runCurrent()
+
+            states.value = DaemonOAuthOrchestrator.State.Failed("sign-in failed")
             advanceUntilIdle()
 
+            assertThat(persistedWorkingConfig).isFalse()
             coVerify(exactly = 0) { repository.deleteRemote(any()) }
             collector.cancel()
         }
@@ -874,6 +884,53 @@ class AddAccountRoutingViewModelTest {
             advanceUntilIdle()
 
             coVerify(exactly = 0) { repository.addRemote(any(), any(), any()) }
+            assertThat(vm.uiState.value.addSheetOpen).isTrue()
+            assertThat(vm.uiState.value.addDraft.name).isEqualTo("replacement-draft")
+            assertThat(vm.uiState.value.addedRemoteName).isNull()
+            collector.cancel()
+        }
+
+    @Test
+    fun `cancelOAuth during SystemOAuth addRemote cancels save and preserves replacement draft`() =
+        runTest(mainDispatcher.dispatcher) {
+            val addGate = CompletableDeferred<Unit>()
+            var saveCancelled = false
+            var saveCompleted = false
+            every { tokenExchanger.authorizeUrl(any()) } returns "https://accounts.example/auth"
+            coEvery { tokenExchanger.exchange(any(), any()) } returns
+                Result.success("""{"access_token":"EXAMPLE_TK"}""")
+            coEvery { tokenExchanger.providerConfigExtras(any(), any()) } returns Result.success(emptyMap())
+            coEvery { repository.addRemote(any(), any(), any()) } coAnswers {
+                try {
+                    addGate.await()
+                    saveCompleted = true
+                    Result.success(Unit)
+                } catch (e: CancellationException) {
+                    saveCancelled = true
+                    throw e
+                }
+            }
+            val vm = createViewModel(builtInConfig())
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.openAddSheet()
+            vm.startOAuth(OAuthProviders.GoogleDrive, "cancelled-save")
+            advanceUntilIdle()
+            val pendingSlot = slot<OAuthTokenExchanger.PendingAuth>()
+            verify { tokenExchanger.authorizeUrl(capture(pendingSlot)) }
+
+            // Redirect arrives, exchanges token, and suspends inside repository.addRemote().
+            store.emit(OAuthResult.Success(state = pendingSlot.captured.state, code = "EXAMPLE_CODE"))
+            runCurrent()
+
+            // User taps Cancel while addRemote is suspended and edits a replacement draft.
+            vm.cancelOAuth()
+            vm.updateAddDraft { it.copy(name = "replacement-draft") }
+            advanceUntilIdle()
+
+            assertThat(saveCancelled).isTrue()
+            assertThat(saveCompleted).isFalse()
             assertThat(vm.uiState.value.addSheetOpen).isTrue()
             assertThat(vm.uiState.value.addDraft.name).isEqualTo("replacement-draft")
             assertThat(vm.uiState.value.addedRemoteName).isNull()

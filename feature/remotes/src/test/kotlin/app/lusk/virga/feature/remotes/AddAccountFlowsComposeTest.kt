@@ -15,12 +15,13 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.requestFocus
 import app.lusk.virga.core.common.dispatchers.DispatcherProvider
 import app.lusk.virga.core.common.model.Remote
 import app.lusk.virga.core.common.model.RemoteOption
@@ -301,11 +302,17 @@ class AddAccountFlowsComposeTest {
         composeRule.waitForIdle()
         assertThat(vm.uiState.value.addDraft.type).isEqualTo("sftp")
 
-        composeRule.onNodeWithText("host").performScrollTo().performTextInput("files.example.org")
+        composeRule.onNodeWithText("host").performScrollTo().requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("host").assertIsFocused()
+        composeRule.onNodeWithText("host").performTextInput("files.example.org")
         composeRule.waitForIdle()
         assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
 
-        composeRule.onNodeWithText("pass").performScrollTo().performTextReplacement("EXAMPLE_CRED_ROTATE")
+        composeRule.onNodeWithText("pass").performScrollTo().requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("pass").assertIsFocused()
+        composeRule.onNodeWithText("pass").performTextInput("EXAMPLE_CRED_ROTATE")
         composeRule.waitForIdle()
 
         assertThat(vm.uiState.value.addDraft.name).isEqualTo("my-sftp")

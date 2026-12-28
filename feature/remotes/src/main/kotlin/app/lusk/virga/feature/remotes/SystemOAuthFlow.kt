@@ -12,8 +12,11 @@ import app.lusk.virga.core.rclone.oauth.OAuthResult
 import app.lusk.virga.core.rclone.oauth.OAuthStore
 import app.lusk.virga.core.rclone.oauth.OAuthTokenExchanger
 import app.lusk.virga.core.rclone.oauth.Pkce
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * Drives the bundled (Custom Tabs + PKCE) OAuth flow on behalf of
@@ -55,6 +58,9 @@ internal class SystemOAuthFlow(
 
     /** Monotonic epoch bumped by [cancel] to invalidate any in-flight [onResult] exchange. */
     private var cancelEpoch: Long = 0L
+
+    /** Active coroutine processing a redirect result; cancelled on [cancel]. */
+    private var activeResultJob: Job? = null
 
     /**
      * Starts the OAuth flow for [provider]; the authorize URL surfaces via [onLaunchUrl].
@@ -137,6 +143,8 @@ internal class SystemOAuthFlow(
      */
     fun cancel() {
         cancelEpoch++
+        activeResultJob?.cancel()
+        activeResultJob = null
         oauthStore.clear()
         transient.update {
             it.copy(
@@ -188,6 +196,18 @@ internal class SystemOAuthFlow(
         "server_error" -> context.getString(R.string.remotes_oauth_err_server_error)
         "temporarily_unavailable" -> context.getString(R.string.remotes_oauth_err_temporarily_unavailable)
         else -> raw.replace(Regex("\\s+"), " ").trim().take(120)
+    }
+
+    /**
+     * Launches [onResult] in a tracked child job on [scope] so [cancel] can
+     * immediately cancel an in-flight token exchange or `repository.addRemote`
+     * call without tearing down the parent redirect collector.
+     */
+    fun launchResult(scope: CoroutineScope, result: OAuthResult) {
+        activeResultJob?.cancel()
+        val job = scope.launch { onResult(result) }
+        activeResultJob = job
+        job.invokeOnCompletion { if (activeResultJob === job) activeResultJob = null }
     }
 
     suspend fun onResult(result: OAuthResult) {

@@ -916,7 +916,6 @@ class RemotesViewModel @Inject constructor(
         onReauthComplete = { name, _ -> clearReauthInProgress(name) },
         onAccountAdded = ::markAccountAdded,
         currentAddSessionId = { addSessionId },
-        existingRemoteNames = { uiState.value.remotes.map { it.name }.toSet() },
     )
 
     /** Bundled (Custom Tabs + PKCE) OAuth flow — see [SystemOAuthFlow]. */
@@ -1016,7 +1015,7 @@ class RemotesViewModel @Inject constructor(
                 if (result != null) {
                     val claimed = oauthStore.claimResult(oauthOwnerId)
                     if (claimed != null) {
-                        systemOAuth.onResult(claimed)
+                        systemOAuth.launchResult(this, claimed)
                     }
                 }
             }
