@@ -110,7 +110,7 @@
             android:name=".widget.SyncAllShortcutActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.NoDisplay"
+            android:theme="@style/Theme.Virga.Transparent"
             android:taskAffinity=""
             tools:ignore="ExportedActivity">
             <intent-filter>

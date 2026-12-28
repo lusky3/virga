@@ -292,4 +292,53 @@ class ShareReceiverScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("1 file failed").assertDoesNotExist()
     }
+
+    // ── file names, rejected items, failures, nothing to upload ──────────────
+
+    private fun show(state: ShareReceiverUiState, callbacks: ShareReceiverCallbacks = noopCallbacks) {
+        composeRule.setContent { MaterialTheme { ShareReceiverScreen(state = state, callbacks = callbacks) } }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `should list the name of every file to upload`() {
+        show(idleStateWithRemotes(fileNames = listOf("a.jpg", "b.png")))
+        composeRule.onNodeWithText("a.jpg").assertIsDisplayed()
+        composeRule.onNodeWithText("b.png").assertIsDisplayed()
+    }
+
+    @Test
+    fun `should say how many items were left out`() {
+        show(idleStateWithRemotes().copy(rejectedCount = 2))
+        composeRule.onNodeWithText("2 items were left out because they aren't files from another app.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun `should keep the screen open and offer Close when an upload fails`() {
+        var dismissed = false
+        show(
+            idleStateWithRemotes().copy(uploadStatus = UploadStatus.Done(succeeded = 0, failed = 2)),
+            noopCallbacks.copy(onDismiss = { dismissed = true }),
+        )
+        composeRule.mainClock.advanceTimeBy(5_000)
+        composeRule.onNodeWithText("Nothing was uploaded").assertIsDisplayed()
+        assertThat(dismissed).isFalse()
+        composeRule.onNodeWithText("Close").performClick()
+        assertThat(dismissed).isTrue()
+    }
+
+    @Test
+    fun `should explain a share with no file attached`() {
+        show(ShareReceiverUiState(nothingUsable = true))
+        composeRule.onNodeWithText("Nothing to upload", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Upload").assertDoesNotExist()
+    }
+
+    @Test
+    fun `should explain when every shared item was refused`() {
+        show(ShareReceiverUiState(nothingUsable = true, rejectedCount = 1))
+        composeRule.onNodeWithText("The shared item can't be uploaded because it isn't a file from another app.")
+            .assertIsDisplayed()
+    }
 }

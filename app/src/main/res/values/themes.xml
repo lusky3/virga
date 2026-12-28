@@ -12,4 +12,12 @@
     <style name="Theme.Virga.Main" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">?attr/colorSurface</item>
     </style>
+
+    <!-- Invisible host for the "Sync all" shortcut: nothing shows unless App Lock asks for unlock. -->
+    <style name="Theme.Virga.Transparent" parent="Theme.Virga.Main">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

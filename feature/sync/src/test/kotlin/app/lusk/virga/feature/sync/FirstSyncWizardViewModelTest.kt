@@ -221,4 +221,47 @@ class FirstSyncWizardViewModelTest {
         // applySourcePath set taskName = "DCIM", so all fields are present
         assertThat(vm.state.value.canFinish).isTrue()
     }
+
+    private val safFolder = "content://com.android.externalstorage.documents/tree/primary%3ADCIM"
+
+    @Test
+    fun pickingSafFolder_afterChoosingTwoWay_switchesDirectionToUpload() {
+        val vm = viewModel()
+        vm.applySourcePath("/sdcard/DCIM")
+        vm.setDirection(SyncDirection.BISYNC)
+        assertThat(vm.state.value.direction).isEqualTo(SyncDirection.BISYNC)
+
+        vm.applySourcePath(safFolder)
+
+        assertThat(vm.state.value.direction).isEqualTo(SyncDirection.UPLOAD)
+        assertThat(vm.state.value.twoWayUnavailable).isTrue()
+    }
+
+    @Test
+    fun pickingLocalPath_keepsTwoWayChoice() {
+        val vm = viewModel()
+        vm.setDirection(SyncDirection.BISYNC)
+        vm.applySourcePath("/sdcard/DCIM")
+        assertThat(vm.state.value.direction).isEqualTo(SyncDirection.BISYNC)
+        assertThat(vm.state.value.twoWayUnavailable).isFalse()
+    }
+
+    @Test
+    fun save_neverPersistsTwoWayForSafFolder() = runTest(mainDispatcher.dispatcher) {
+        val vm = viewModel()
+        vm.selectRemote("gdrive")
+        vm.applySourcePath(safFolder)
+        vm.setRemotePath("Backups/DCIM")
+        vm.setDirection(SyncDirection.BISYNC)
+
+        var saved = false
+        vm.save { saved = true }
+        advanceUntilIdle()
+
+        assertThat(vm.state.value.direction).isNotEqualTo(SyncDirection.BISYNC)
+        coVerify(exactly = 0) {
+            taskRepository.save(match<SyncTask> { it.direction == SyncDirection.BISYNC })
+        }
+        assertThat(saved).isTrue() // saved as upload, never as two-way
+    }
 }
