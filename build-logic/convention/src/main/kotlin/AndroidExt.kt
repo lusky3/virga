@@ -1,3 +1,4 @@
+import com.android.build.api.dsl.Lint
 import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalog
 import org.gradle.api.artifacts.VersionCatalogsExtension
@@ -31,8 +32,30 @@ internal fun Project.addCoreLibraryDesugaring() {
 internal fun VersionCatalog.library(alias: String) =
     findLibrary(alias).orElseThrow { IllegalArgumentException("No library aliased '$alias' in catalog") }
 
+/** Configures Android Lint across app and library modules so NewApi always fails the build. */
+internal fun Lint.configureVirgaLint() {
+    error += "NewApi"
+    textReport = true
+}
+
 /**
- * Apply Kover so the module's unit-test coverage feeds the root project's
+ * Configures Android Lint for library modules.
+ *
+ * Pre-existing errors surfaced when enabling lintDebug across library modules are kept as
+ * warnings (never disabled or hidden behind a baseline) until fixed in follow-up tasks.
+ * NewApi and every other error-severity check remain hard failures.
+ */
+internal fun Lint.configureVirgaLibraryLint() {
+    configureVirgaLint()
+    warning += setOf(
+        "LocalContextGetResourceValueCall",
+        "StateFlowValueCalledInComposition",
+        "MissingPermission",
+        "SpecifyForegroundServiceType",
+    )
+}
+
+/** Apply Kover so the module's unit-test coverage feeds the root project's
  * aggregated report (root merges these via `kover(project(...))`). Kover 0.9.8+
  * auto-populates each module's total report from its Android variants — no
  * per-variant wiring needed (0.9.1 couldn't see AGP 9's built-in-Kotlin

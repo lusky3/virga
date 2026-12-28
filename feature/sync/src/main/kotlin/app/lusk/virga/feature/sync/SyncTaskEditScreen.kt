@@ -1,7 +1,6 @@
 package app.lusk.virga.feature.sync
 
 import android.net.Uri
-import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -90,17 +89,11 @@ fun SyncTaskEditScreen(
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
-            if (android.os.Environment.isExternalStorageManager()) {
-                val path = resolveTreeUriToPath(uri)
-                if (path != null) {
-                    viewModel.applySourcePath(path)
-                } else {
-                    coroutineScope.launch { snackbarHostState.showSnackbar(unresolvedMsg) }
-                }
+            val path = resolvePickedTreeUri(uri)
+            if (path != null) {
+                viewModel.applySourcePath(path)
             } else {
-                // Scoped storage: store the content:// tree URI directly.
-                // SAF permission is already persisted above; staging happens in SyncWorker.
-                viewModel.applySourcePath(uri.toString())
+                coroutineScope.launch { snackbarHostState.showSnackbar(unresolvedMsg) }
             }
         }
     }
@@ -183,9 +176,7 @@ fun SyncTaskEditScreen(
                 onBlur = viewModel::touchSourcePath,
                 onClear = viewModel::clearSourcePath,
                 onChooseFolder = {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-                        android.os.Environment.isExternalStorageManager()
-                    ) {
+                    if (hasAllFilesAccess()) {
                         showLocalPicker = true
                     } else {
                         folderLauncher.launch(null)

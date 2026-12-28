@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Picking a local folder in the task editor or first-sync wizard no longer crashes on Android 8 to 10 (API 26 to 29).
 - A backup that fails before copying anything (server unreachable, sign-in
   rejected, missing remote or source folder) is now reported as failed and retried
   where it makes sense, instead of showing "Sync complete" with 0 files. A run

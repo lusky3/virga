@@ -27,6 +27,9 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 targetCompatibility = Versions.javaVersion
                 isCoreLibraryDesugaringEnabled = true
             }
+            lint {
+                configureVirgaLint()
+            }
         }
         // Per-ABI versionCode offset. The :app ABI splits emit several APKs that would
         // otherwise share the base versionCode — Play rejects that, and F-Droid/sideload
