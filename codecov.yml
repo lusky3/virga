@@ -20,6 +20,11 @@ ignore:
   # and tested in the :navigation layer.
   - "app/src/main/kotlin/app/lusk/virga/navigation/VirgaNavHost.kt"
   - "app/src/main/kotlin/app/lusk/virga/widget/SyncAllShortcutActivity.kt"
+  # Share screen activity and the App Lock entry points that outside activities use
+  # (Hilt view model + biometric prompt). Their decisions are unit-tested in
+  # ShareUriPolicy, ShareReceiverViewModel and AppLockGateContent.
+  - "app/src/main/kotlin/app/lusk/virga/share/ShareReceiverActivity.kt"
+  - "app/src/main/kotlin/app/lusk/virga/lock/AppLockGateEntry.kt"
   - "app/src/main/kotlin/app/lusk/virga/widget/SyncTileService.kt"
   # D7c per-task widget: Glance GlanceAppWidget + AppWidget config activity.
   # Their pure logic (resolveTaskWidgetContent/formatTaskStatusLine) and the
