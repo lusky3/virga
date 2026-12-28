@@ -21,6 +21,12 @@ class SyncConfirmMessageTest {
     }
 
     @Test
+    fun oneTaskWithBothSettingsUnmet_namesBoth() {
+        assertThat(confirmMessageRes(pending(1, SyncCondition.WIFI, SyncCondition.CHARGING)))
+            .isEqualTo(R.string.sync_confirm_both_one)
+    }
+
+    @Test
     fun severalTasks_askOnceWithTheMatchingWording() {
         assertThat(confirmMessageRes(pending(3, SyncCondition.WIFI))).isEqualTo(R.string.sync_confirm_wifi_many)
         assertThat(confirmMessageRes(pending(3, SyncCondition.CHARGING)))

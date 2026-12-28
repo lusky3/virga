@@ -20,14 +20,16 @@ enum class SyncOrigin { AUTOMATIC, REQUESTED, OVERRIDE }
 /** A task setting that is not met right now. */
 enum class SyncCondition { WIFI, CHARGING }
 
+/** Tag on one-off runs started by a folder change or Wi-Fi / charging trigger; quiet hours apply when they start. */
+internal const val TAG_AUTOMATIC_RUN: String = "automaticrun"
+
 /** Tag on every one-off ("sync now") request, so waiting ones can be listed. */
 internal const val TAG_MANUAL_RUN: String = "manualrun"
 
-/** The first of the task's Wi-Fi / charging settings that the device does not meet, or null. */
-internal fun unmetCondition(task: SyncTask, onUnmetered: Boolean, charging: Boolean): SyncCondition? = when {
-    task.wifiOnly && !onUnmetered -> SyncCondition.WIFI
-    task.requiresCharging && !charging -> SyncCondition.CHARGING
-    else -> null
+/** Every one of the task's Wi-Fi / charging settings that the device does not meet. */
+internal fun unmetConditions(task: SyncTask, onUnmetered: Boolean, charging: Boolean): Set<SyncCondition> = buildSet {
+    if (task.wifiOnly && !onUnmetered) add(SyncCondition.WIFI)
+    if (task.requiresCharging && !charging) add(SyncCondition.CHARGING)
 }
 
 /** WorkManager constraints for a one-off sync started for [origin]. Storage is always required. */

@@ -358,7 +358,7 @@ class SyncSchedulerTest {
         val info = startNow(task(id = 201, intervalMinutes = null, wifiOnly = true), SyncOrigin.AUTOMATIC)
 
         assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.UNMETERED)
-        assertThat(info.constraints.requiresStorageNotLow).isTrue()
+        assertThat(info.constraints.requiresStorageNotLow()).isTrue()
     }
 
     @Test
@@ -369,8 +369,8 @@ class SyncSchedulerTest {
         )
 
         assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.UNMETERED)
-        assertThat(info.constraints.requiresCharging).isTrue()
-        assertThat(info.constraints.requiresStorageNotLow).isTrue()
+        assertThat(info.constraints.requiresCharging()).isTrue()
+        assertThat(info.constraints.requiresStorageNotLow()).isTrue()
     }
 
     @Test
@@ -378,7 +378,7 @@ class SyncSchedulerTest {
         val info = startNow(task(id = 203, intervalMinutes = null, wifiOnly = false), SyncOrigin.REQUESTED)
 
         assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
-        assertThat(info.constraints.requiresCharging).isFalse()
+        assertThat(info.constraints.requiresCharging()).isFalse()
     }
 
     @Test
@@ -389,8 +389,8 @@ class SyncSchedulerTest {
         )
 
         assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
-        assertThat(info.constraints.requiresCharging).isFalse()
-        assertThat(info.constraints.requiresStorageNotLow).isTrue()
+        assertThat(info.constraints.requiresCharging()).isFalse()
+        assertThat(info.constraints.requiresStorageNotLow()).isTrue()
     }
 
     @Test
@@ -467,7 +467,7 @@ class SyncSchedulerTest {
         val charging = workManager.getWorkInfosForUniqueWork("sync_task_211_now").get().single()
         assertThat(wifi.constraints.requiredNetworkType).isEqualTo(NetworkType.UNMETERED)
         assertThat(charging.constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
-        assertThat(charging.constraints.requiresCharging).isTrue()
+        assertThat(charging.constraints.requiresCharging()).isTrue()
     }
 
     @Test
@@ -481,7 +481,7 @@ class SyncSchedulerTest {
 
         val info = workManager.getWorkInfosForUniqueWork("sync_task_212_now").get().single()
         assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
-        assertThat(info.constraints.requiresCharging).isFalse()
+        assertThat(info.constraints.requiresCharging()).isFalse()
     }
 
     @Test
@@ -552,21 +552,42 @@ class SyncSchedulerTest {
     }
 
     @Test
-    fun unmetCondition_namesTheSettingTheDeviceDoesNotMeet() {
+    fun unmetConditions_namesEverySettingTheDeviceDoesNotMeet() {
         val both = task(id = 219, intervalMinutes = null, wifiOnly = true, requiresCharging = true)
 
-        assertThat(unmetCondition(both, onUnmetered = false, charging = false)).isEqualTo(SyncCondition.WIFI)
-        assertThat(unmetCondition(both, onUnmetered = true, charging = false)).isEqualTo(SyncCondition.CHARGING)
-        assertThat(unmetCondition(both, onUnmetered = true, charging = true)).isNull()
-        assertThat(unmetCondition(both.copy(wifiOnly = false), onUnmetered = false, charging = true)).isNull()
+        assertThat(unmetConditions(both, onUnmetered = false, charging = false))
+            .containsExactly(SyncCondition.WIFI, SyncCondition.CHARGING)
+        assertThat(unmetConditions(both, onUnmetered = true, charging = false)).containsExactly(SyncCondition.CHARGING)
+        assertThat(unmetConditions(both, onUnmetered = true, charging = true)).isEmpty()
+        assertThat(unmetConditions(both.copy(wifiOnly = false), onUnmetered = false, charging = true)).isEmpty()
     }
 
     @Test
-    fun unmetCondition_schedulerReadsItFromTheDeviceProbe() {
+    fun unmetConditions_schedulerReadsThemFromTheDeviceProbe() {
         val task = task(id = 220, intervalMinutes = null)
-        scheduler.conditions = { SyncCondition.CHARGING }
+        scheduler.conditions = { setOf(SyncCondition.CHARGING) }
 
-        assertThat(scheduler.unmetCondition(task)).isEqualTo(SyncCondition.CHARGING)
+        assertThat(scheduler.unmetConditions(task)).containsExactly(SyncCondition.CHARGING)
+    }
+
+    @Test
+    fun syncNow_requested_secondTapKeepsTheWaitingRequest() {
+        val task = task(id = 221, intervalMinutes = null, wifiOnly = true)
+        val first = startNow(task, SyncOrigin.REQUESTED)
+
+        runBlocking { scheduler.syncNow(221, SyncOrigin.REQUESTED) }
+
+        val infos = workManager.getWorkInfosForUniqueWork("sync_task_221_now").get()
+        assertThat(infos.map { it.id }).containsExactly(first.id)
+    }
+
+    @Test
+    fun syncNow_automaticRun_isMarkedSoQuietHoursApplyWhenItStarts() {
+        val automatic = startNow(task(id = 222, intervalMinutes = null), SyncOrigin.AUTOMATIC)
+        val requested = startNow(task(id = 223, intervalMinutes = null), SyncOrigin.REQUESTED)
+
+        assertThat(automatic.tags).contains("automaticrun")
+        assertThat(requested.tags).doesNotContain("automaticrun")
     }
 
     @Test

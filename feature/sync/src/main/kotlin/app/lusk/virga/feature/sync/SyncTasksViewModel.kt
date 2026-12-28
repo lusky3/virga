@@ -259,7 +259,7 @@ class SyncTasksViewModel @Inject constructor(
     fun syncAllEnabled() = viewModelScope.launch {
         val enabled = taskRepository.tasks.first().filter { it.enabled }
         // One question for the whole batch, not one per task.
-        if (!confirmGate.needsConfirmation(enabled)) {
+        if (!confirmGate.needsConfirmation(enabled, syncAll = true)) {
             // Enqueue + count in one read so the message can't disagree with what ran.
             val enabledCount = scheduler.syncAllEnabled(SyncOrigin.REQUESTED)
             _message.value = if (enabledCount == 0) {

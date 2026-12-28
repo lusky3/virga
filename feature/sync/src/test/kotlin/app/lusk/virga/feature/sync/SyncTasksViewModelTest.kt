@@ -56,7 +56,7 @@ class SyncTasksViewModelTest {
         every { stats } returns statsFlow
     }
     private val scheduler: SyncScheduler = mockk(relaxed = true) {
-        every { unmetCondition(any()) } returns null
+        every { unmetConditions(any()) } returns emptySet()
     }
     private val waitingFlow = MutableStateFlow<Set<Long>>(emptySet())
     private val progressMonitor: SyncProgressMonitor = mockk(relaxed = true) {
@@ -150,7 +150,7 @@ class SyncTasksViewModelTest {
     @Test
     fun syncNow_conditionNotMet_asksFirstAndStartsNothing() = runTest(mainDispatcher.dispatcher) {
         tasksFlow.value = listOf(task(id = 42))
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
         val vm = viewModel()
 
         vm.syncNow(taskId = 42L)
@@ -163,7 +163,7 @@ class SyncTasksViewModelTest {
     @Test
     fun confirmPendingSync_runsOnceOverridingTheSettings() = runTest(mainDispatcher.dispatcher) {
         tasksFlow.value = listOf(task(id = 42))
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.CHARGING
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.CHARGING)
         val vm = viewModel()
         vm.syncNow(taskId = 42L)
         advanceUntilIdle()
@@ -180,7 +180,7 @@ class SyncTasksViewModelTest {
     @Test
     fun dismissPendingSync_startsNothing() = runTest(mainDispatcher.dispatcher) {
         tasksFlow.value = listOf(task(id = 42))
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
         val vm = viewModel()
         vm.syncNow(taskId = 42L)
         advanceUntilIdle()
@@ -195,7 +195,7 @@ class SyncTasksViewModelTest {
     @Test
     fun syncAllEnabled_conditionsNotMetForSeveralTasks_asksOnceForAll() = runTest(mainDispatcher.dispatcher) {
         tasksFlow.value = listOf(task(id = 1), task(id = 2), task(id = 3, enabled = false))
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
         val vm = viewModel()
 
         vm.syncAllEnabled()
@@ -207,15 +207,15 @@ class SyncTasksViewModelTest {
         vm.confirmPendingSync()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { scheduler.syncNow(1L, SyncOrigin.OVERRIDE) }
-        coVerify(exactly = 1) { scheduler.syncNow(2L, SyncOrigin.OVERRIDE) }
-        coVerify(exactly = 0) { scheduler.syncNow(3L, any()) }
+        // A confirmed "Sync all" still goes through syncAll, keeping its tag and order.
+        coVerify(exactly = 1) { scheduler.syncAllEnabled(SyncOrigin.OVERRIDE) }
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
     }
 
     @Test
     fun bulkRun_conditionsNotMetForSeveralTasks_asksOnce() = runTest(mainDispatcher.dispatcher) {
         tasksFlow.value = listOf(task(id = 1), task(id = 2))
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.CHARGING
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.CHARGING)
         val vm = viewModel()
         vm.toggleSelection(1L)
         vm.toggleSelection(2L)

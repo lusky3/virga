@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 data class PendingSync(
     val taskIds: List<Long>,
     val conditions: Set<SyncCondition>,
+    /** True for "Sync all" / "Back up now": confirming goes through the sync-all path. */
+    val syncAll: Boolean = false,
 ) {
     val many: Boolean get() = taskIds.size > 1
 }
@@ -23,7 +25,8 @@ internal fun confirmMessageRes(pending: PendingSync): Int {
     val wifi = SyncCondition.WIFI in pending.conditions
     val charging = SyncCondition.CHARGING in pending.conditions
     return when {
-        wifi && charging -> R.string.sync_confirm_both_many
+        wifi && charging && pending.many -> R.string.sync_confirm_both_many
+        wifi && charging -> R.string.sync_confirm_both_one
         wifi && pending.many -> R.string.sync_confirm_wifi_many
         wifi -> R.string.sync_confirm_wifi_one
         pending.many -> R.string.sync_confirm_charging_many
@@ -43,10 +46,10 @@ internal class SyncConfirmGate(private val scheduler: SyncScheduler) {
     val pending: StateFlow<PendingSync?> = _pending.asStateFlow()
 
     /** True when the user has to be asked; the question is then in [pending]. */
-    fun needsConfirmation(tasks: List<SyncTask>): Boolean {
-        val unmet = tasks.mapNotNull { scheduler.unmetCondition(it) }.toSet()
+    fun needsConfirmation(tasks: List<SyncTask>, syncAll: Boolean = false): Boolean {
+        val unmet = tasks.flatMap { scheduler.unmetConditions(it) }.toSet()
         if (unmet.isEmpty()) return false
-        _pending.value = PendingSync(tasks.map { it.id }, unmet)
+        _pending.value = PendingSync(tasks.map { it.id }, unmet, syncAll)
         return true
     }
 
@@ -56,8 +59,11 @@ internal class SyncConfirmGate(private val scheduler: SyncScheduler) {
 
     /** Runs the pending sync once, ignoring Wi-Fi and charging settings. Returns how many were started. */
     suspend fun confirm(): Int {
-        val ids = _pending.value?.taskIds ?: return 0
+        val pending = _pending.value ?: return 0
         _pending.value = null
+        // Sync all keeps its tag and task order (the tile and widgets read them).
+        if (pending.syncAll) return scheduler.syncAllEnabled(SyncOrigin.OVERRIDE)
+        val ids = pending.taskIds
         ids.forEach { scheduler.syncNow(it, SyncOrigin.OVERRIDE) }
         return ids.size
     }

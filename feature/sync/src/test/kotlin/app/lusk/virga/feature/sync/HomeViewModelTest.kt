@@ -50,7 +50,7 @@ class HomeViewModelTest {
         every { remotes } returns remotesFlow
     }
     private val scheduler: SyncScheduler = mockk(relaxed = true) {
-        every { unmetCondition(any()) } returns null
+        every { unmetConditions(any()) } returns emptySet()
     }
 
     private fun viewModel() =
@@ -185,22 +185,22 @@ class HomeViewModelTest {
     @Test
     fun backUpNow_conditionNotMetForSeveralTasks_asksOnceAndStartsNothing() = runTest(mainDispatcher.dispatcher) {
         tasksFlow.value = listOf(task(id = 1L), task(id = 2L))
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
         val vm = viewModel()
 
         vm.backUpNow()
         advanceUntilIdle()
 
         assertThat(vm.pendingSync.value)
-            .isEqualTo(PendingSync(listOf(1L, 2L), setOf(SyncCondition.WIFI)))
+            .isEqualTo(PendingSync(listOf(1L, 2L), setOf(SyncCondition.WIFI), syncAll = true))
         coVerify(exactly = 0) { scheduler.syncAllEnabled(any()) }
         coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
     }
 
     @Test
-    fun confirmPendingSync_runsEveryTaskOnceOverridingTheSettings() = runTest(mainDispatcher.dispatcher) {
+    fun confirmPendingSync_runsSyncAllOnceOverridingTheSettings() = runTest(mainDispatcher.dispatcher) {
         tasksFlow.value = listOf(task(id = 1L), task(id = 2L))
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.CHARGING
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.CHARGING)
         val vm = viewModel()
         vm.backUpNow()
         advanceUntilIdle()
@@ -208,15 +208,16 @@ class HomeViewModelTest {
         vm.confirmPendingSync()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { scheduler.syncNow(1L, SyncOrigin.OVERRIDE) }
-        coVerify(exactly = 1) { scheduler.syncNow(2L, SyncOrigin.OVERRIDE) }
+        // Through syncAll so the tag and the task order are kept.
+        coVerify(exactly = 1) { scheduler.syncAllEnabled(SyncOrigin.OVERRIDE) }
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
         assertThat(vm.pendingSync.value).isNull()
     }
 
     @Test
     fun dismissPendingSync_startsNothing() = runTest(mainDispatcher.dispatcher) {
         tasksFlow.value = listOf(task(id = 1L))
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
         val vm = viewModel()
         vm.backUpNow()
         advanceUntilIdle()

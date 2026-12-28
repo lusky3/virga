@@ -70,7 +70,7 @@ class HomeViewModel @Inject constructor(
     fun backUpNow() = viewModelScope.launch {
         val enabled = taskRepository.tasks.first().filter { it.enabled }
         // One question for every task, not one per task.
-        if (!confirmGate.needsConfirmation(enabled)) scheduler.syncAllEnabled(SyncOrigin.REQUESTED)
+        if (!confirmGate.needsConfirmation(enabled, syncAll = true)) scheduler.syncAllEnabled(SyncOrigin.REQUESTED)
     }
 
     private val confirmGate = SyncConfirmGate(scheduler)

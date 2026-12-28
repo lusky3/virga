@@ -18,5 +18,5 @@ internal class DeviceConditions(private val context: Context) {
 
     fun charging(): Boolean = context.getSystemService<BatteryManager>()?.isCharging == true
 
-    fun unmet(task: SyncTask): SyncCondition? = unmetCondition(task, onUnmeteredNetwork(), charging())
+    fun unmet(task: SyncTask): Set<SyncCondition> = unmetConditions(task, onUnmeteredNetwork(), charging())
 }

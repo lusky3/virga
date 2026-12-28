@@ -51,10 +51,10 @@ class SyncScheduler @Inject constructor(
     internal var nowMs: () -> Long = { System.currentTimeMillis() }
 
     /** Device state probe; a seam so tests can state what the device is doing. */
-    internal var conditions: (SyncTask) -> SyncCondition? = DeviceConditions(context)::unmet
+    internal var conditions: (SyncTask) -> Set<SyncCondition> = DeviceConditions(context)::unmet
 
-    /** The task setting (Wi-Fi only, charging only) that the device does not meet now, or null. */
-    fun unmetCondition(task: SyncTask): SyncCondition? = conditions(task)
+    /** The task settings (Wi-Fi only, charging only) that the device does not meet now. */
+    fun unmetConditions(task: SyncTask): Set<SyncCondition> = conditions(task)
 
     /**
      * Enqueues an immediate one-time sync of [taskId]. The task's Wi-Fi, charging and
@@ -75,6 +75,7 @@ class SyncScheduler @Inject constructor(
             .setConstraints(task.constraintsFor(origin))
             .setBackoffCriteria(policy, task.backoffSeconds, TimeUnit.SECONDS)
         if (origin == SyncOrigin.AUTOMATIC) {
+            builder.addTag(TAG_AUTOMATIC_RUN)
             // Quiet hours apply to automatic triggers: hold the run until the window ends
             // rather than dropping it.
             val delayMs = quietHoursDelayMs()
@@ -88,18 +89,22 @@ class SyncScheduler @Inject constructor(
     /**
      * KEEP for a sync that is already running (a double tap or "sync all" must not cancel
      * the transfer and record it as failed) and for automatic triggers, which must never
-     * replace what the user asked for. Otherwise a request that is still waiting is
-     * replaced, so asking again (or confirming "sync anyway") is not stuck behind the
-     * stricter request that was queued first.
+     * replace what the user asked for. A request that is still waiting is replaced only by
+     * a less strict one (confirming "sync anyway"); a same-or-stricter repeat keeps it, so
+     * a second tap never restarts a run that is about to start.
      */
     private suspend fun existingPolicyFor(name: String, origin: SyncOrigin): ExistingWorkPolicy {
         if (origin == SyncOrigin.AUTOMATIC) return ExistingWorkPolicy.KEEP
         // The query is a blocking future; callers may be on the main thread.
-        val running = withContext(Dispatchers.IO) {
-            workManager.getWorkInfosForUniqueWork(name).get()
-                .any { it.state == androidx.work.WorkInfo.State.RUNNING }
+        val live = withContext(Dispatchers.IO) {
+            workManager.getWorkInfosForUniqueWork(name).get().filter { !it.state.isFinished }
         }
-        return if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+        if (live.isEmpty()) return ExistingWorkPolicy.REPLACE
+        // Only an override is less strict than a waiting request, so only it may replace one.
+        // The check and the enqueue are not atomic; if the run starts in between, REPLACE
+        // would cancel it, so only replace work that is demonstrably still waiting.
+        val allWaiting = live.all { it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.BLOCKED }
+        return if (origin == SyncOrigin.OVERRIDE && allWaiting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
     }
 
     private suspend fun quietHoursDelayMs(): Long {

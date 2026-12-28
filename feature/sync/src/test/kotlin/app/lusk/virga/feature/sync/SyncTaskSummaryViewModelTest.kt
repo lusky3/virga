@@ -48,7 +48,7 @@ class SyncTaskSummaryViewModelTest {
         every { runsForTask(any()) } returns runsFlow
     }
     private val scheduler: SyncScheduler = mockk(relaxed = true) {
-        every { unmetCondition(any()) } returns null
+        every { unmetConditions(any()) } returns emptySet()
     }
     private val waitingFlow = MutableStateFlow<Set<Long>>(emptySet())
     private val progressMonitor: SyncProgressMonitor = mockk(relaxed = true) {
@@ -165,7 +165,7 @@ class SyncTaskSummaryViewModelTest {
     @Test
     fun syncNow_conditionNotMet_asksFirstAndStartsNothing() = runTest(mainDispatcher.dispatcher) {
         coEvery { taskRepository.getTask(42L) } returns task(id = 42L)
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
         val vm = viewModel()
         vm.load(id = 42L)
 
@@ -179,7 +179,7 @@ class SyncTaskSummaryViewModelTest {
     @Test
     fun confirmPendingSync_runsOnceOverridingTheSettings() = runTest(mainDispatcher.dispatcher) {
         coEvery { taskRepository.getTask(42L) } returns task(id = 42L)
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.CHARGING
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.CHARGING)
         val vm = viewModel()
         vm.load(id = 42L)
         vm.syncNow()
@@ -195,7 +195,7 @@ class SyncTaskSummaryViewModelTest {
     @Test
     fun dismissPendingSync_startsNothing() = runTest(mainDispatcher.dispatcher) {
         coEvery { taskRepository.getTask(42L) } returns task(id = 42L)
-        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        every { scheduler.unmetConditions(any()) } returns setOf(SyncCondition.WIFI)
         val vm = viewModel()
         vm.load(id = 42L)
         vm.syncNow()
