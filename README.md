@@ -73,7 +73,7 @@ Prerequisites:
 
 - JDK 21
 - Android SDK (platform 36, build-tools 36) + NDK `27.2.12479018`
-- Go 1.25+ (only needed if you don't have prebuilt rclone binaries in
+- Go 1.27.5+ (only needed if you don't have prebuilt rclone binaries in
   `core/rclone/src/main/jniLibs/`)
 
 ```bash

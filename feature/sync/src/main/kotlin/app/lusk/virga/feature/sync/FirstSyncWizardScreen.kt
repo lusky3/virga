@@ -170,6 +170,7 @@ fun FirstSyncWizardScreen(
                     )
                     WizardStep.DIRECTION_NAME -> DirectionNameStep(
                         direction = state.direction,
+                        twoWayUnavailable = state.twoWayUnavailable,
                         taskName = state.taskName,
                         onDirectionChange = viewModel::setDirection,
                         onNameChange = viewModel::setTaskName,
@@ -403,6 +404,7 @@ private fun DestinationStep(
 @Composable
 private fun DirectionNameStep(
     direction: SyncDirection,
+    twoWayUnavailable: Boolean,
     taskName: String,
     onDirectionChange: (SyncDirection) -> Unit,
     onNameChange: (String) -> Unit,
@@ -423,10 +425,18 @@ private fun DirectionNameStep(
                     SegmentedButton(
                         selected = direction == dir,
                         onClick = { onDirectionChange(dir) },
+                        enabled = !(twoWayUnavailable && dir == SyncDirection.BISYNC),
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = entries.size),
                         label = { Text(stringResource(directionLabelRes(dir))) },
                     )
                 }
+            }
+            if (twoWayUnavailable) {
+                Text(
+                    text = stringResource(R.string.sync_edit_bisync_saf_unsupported),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         OutlinedTextField(
