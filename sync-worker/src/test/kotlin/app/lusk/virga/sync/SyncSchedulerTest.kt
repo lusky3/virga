@@ -632,7 +632,7 @@ class SyncSchedulerTest {
     }
 
     @Test
-    fun intervalToCalendar_whileRunning_periodicWorkEndsWithTheRun() {
+    fun intervalToCalendar_whileRunning_supersededPeriodicRunCancelsItself() {
         blockWorkers = true
         runBlocking { scheduler.schedule(task(id = 114, intervalMinutes = 30)) }
         val running = allSyncWork().single()
@@ -640,9 +640,8 @@ class SyncSchedulerTest {
         val calendar = calendarTask(id = 114, daysMask = 0x7F, hour = 2, minute = 0)
         runBlocking { scheduler.schedule(calendar) }
         assertThat(workManager.getWorkInfoById(running.id).get()!!.state).isEqualTo(WorkInfo.State.RUNNING)
-        stubTask(calendar)
 
-        runBlocking { scheduler.settleAfterRun(114) }
+        assertThat(scheduler.cancelIfSuperseded(calendar, running.id)).isTrue()
 
         awaitState(running.id, WorkInfo.State.CANCELLED)
         assertThat(alive().map { it.tags }.single()).contains("cal:114")
@@ -684,15 +683,14 @@ class SyncSchedulerTest {
     }
 
     @Test
-    fun settleAfterRun_taskStillOnItsInterval_keepsThePeriodicWork() {
+    fun cancelIfSuperseded_taskStillOnItsInterval_keepsThePeriodicWork() {
         blockWorkers = true
         val task = task(id = 119, intervalMinutes = 30)
         runBlocking { scheduler.schedule(task) }
         val running = allSyncWork().single()
         startAndAwaitRunning(running.id)
-        stubTask(task)
 
-        runBlocking { scheduler.settleAfterRun(119) }
+        assertThat(scheduler.cancelIfSuperseded(task, running.id)).isFalse()
 
         assertThat(workManager.getWorkInfoById(running.id).get()!!.state).isEqualTo(WorkInfo.State.RUNNING)
     }

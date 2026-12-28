@@ -153,17 +153,17 @@ class SyncScheduler @Inject constructor(
     }
 
     /**
-     * Called by a scheduled run when it ends. If the task was edited to a calendar or to
-     * manual-only while this run was in progress, WorkManager would re-enqueue the old
-     * periodic work as soon as the run ends, so it is removed here.
+     * Called by a scheduled run as it starts. If the task was edited to a calendar or to
+     * manual-only while an earlier periodic run was in progress, WorkManager re-enqueued
+     * that periodic work when the run ended; this cancels it and returns true so the
+     * caller skips the sync. Calendar occurrences and manual runs are never periodic.
      */
-    suspend fun settleAfterRun(taskId: Long) {
-        val task = taskRepository.getTask(taskId) ?: return
+    fun cancelIfSuperseded(task: SyncTask, workId: java.util.UUID): Boolean {
         val stillPeriodic = task.scheduleDaysMask == 0 && task.intervalMinutes != null
-        if (!task.enabled || stillPeriodic) return // disabled tasks were already cancelled
-        workManager.getWorkInfosForUniqueWork(uniqueName(taskId)).get()
-            .filter { it.periodicityInfo != null && !it.state.isFinished }
-            .forEach { workManager.cancelWorkById(it.id) }
+        val periodic = workManager.getWorkInfoById(workId).get()?.periodicityInfo != null
+        if (stillPeriodic || !periodic) return false
+        workManager.cancelWorkById(workId)
+        return true
     }
 
     /**

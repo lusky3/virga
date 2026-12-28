@@ -62,17 +62,6 @@ open class SyncWorker @AssistedInject constructor(
     private val notifications = SyncNotifications(appContext)
 
     override suspend fun doWork(): Result {
-        val result = runSync()
-        // Last step, after the outcome is final: a periodic run that outlived an edit to
-        // a calendar or to manual-only must not be re-enqueued by WorkManager.
-        if (!inputData.getBoolean(KEY_MANUAL, false)) {
-            val taskId = inputData.getLong(KEY_TASK_ID, -1L)
-            if (taskId > 0) runCatching { scheduler.settleAfterRun(taskId) }
-        }
-        return result
-    }
-
-    private suspend fun runSync(): Result {
         val taskId = inputData.getLong(KEY_TASK_ID, -1L)
         if (taskId <= 0) return Result.failure()
         // A manual ("_now") run never re-arms the calendar: only the scheduled worker owns it.
@@ -90,6 +79,10 @@ open class SyncWorker @AssistedInject constructor(
         // ends. Occurrences are independent unique work and arming is idempotent (KEEP),
         // so doing it while RUNNING is safe and never touches this run.
         reenqueueCalendar(task, isManualRun)
+
+        // A periodic run that survived an edit to a calendar or to manual-only ends here
+        // instead of syncing, and takes its own periodic work with it.
+        if (!isManualRun && scheduler.cancelIfSuperseded(task, id)) return Result.success()
 
         // Quiet-hours check: for SCHEDULED runs only, suppress the sync when the
         // current time falls inside the global blackout window. Manual "Sync now"
