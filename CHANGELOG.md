@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A sync started by a folder change, a Wi-Fi or charging trigger, the widget, the Quick Settings tile, the "Sync all" shortcut or the notification's Retry now follows the task's own settings. A task set to Wi-Fi only no longer uploads over mobile data, and a task set to charging only waits for a charger. Automatic triggers also wait out quiet hours. A sync that has to wait shows as "Waiting" on its task and can be cancelled there. "Sync now" and "Sync all" inside the app ask first when a task's settings aren't met, and one yes runs it once without changing the task.
 - A scheduled day-and-time backup that is due but waiting for Wi-Fi, charging or storage is no longer cancelled when you open the app, the phone restarts or you cancel another run; it still runs once the conditions are met. Cancelling a run of an interval schedule no longer restarts it the next time the app opens or the phone restarts. Changing a running task to a day-and-time schedule or to manual-only no longer leaves the old schedule firing or stops the running sync, and a day-and-time run that starts a moment early still queues the next one.
 - Adding Google Drive, OneDrive, and Dropbox accounts now works without built-in
   OAuth client IDs (including on F-Droid builds) by routing to rclone sign-in

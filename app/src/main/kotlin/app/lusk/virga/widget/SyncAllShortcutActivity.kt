@@ -58,7 +58,7 @@ class SyncAllShortcutActivity : AppCompatActivity() {
                 appContext,
                 VirgaWidgetEntryPoint::class.java,
             )
-            runCatching { entryPoint.syncScheduler().syncAllEnabled() }
+            runCatching { entryPoint.syncScheduler().syncAllEnabled(SyncOrigin.REQUESTED) }
                 .onFailure { Log.w(TAG, "Shortcut sync-all enqueue failed", it) }
         }
     }

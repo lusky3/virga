@@ -39,13 +39,25 @@ class SyncActionReceiver : BroadcastReceiver() {
                     }
                 }
             }
-            ACTION_RETRY  -> scheduler.syncNow(taskId)
+            ACTION_RETRY  -> retry(taskId)
             else          -> return
         }
 
         // Dismiss this task's result (error) notification after acting on it.
         // Result ids are now per-task (sync-M4), so target this task's id.
         NotificationManagerCompat.from(context).cancel(SyncNotifications.resultId(taskId))
+    }
+
+    /** Retry is a request from the user: it follows the task's settings and waits if they aren't met. */
+    private fun retry(taskId: Long) {
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                scheduler.syncNow(taskId, SyncOrigin.REQUESTED)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     companion object {

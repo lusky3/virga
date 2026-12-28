@@ -99,6 +99,14 @@ fun SyncTasksScreen(
         else viewModel.commitSwipeDelete()
     }
 
+    // Asks before syncing when a task's Wi-Fi-only or charging-only setting is not met.
+    val pendingSync by viewModel.pendingSync.collectAsStateWithLifecycle()
+    SyncConfirmDialog(
+        pending = pendingSync,
+        onConfirm = viewModel::confirmPendingSync,
+        onDismiss = viewModel::dismissPendingSync,
+    )
+
     // Dialog state for single-task delete confirmation.
     var taskToDelete by remember { mutableStateOf<SyncTask?>(null) }
     // Dialog state for bulk-delete confirmation.
@@ -209,6 +217,7 @@ fun SyncTasksScreen(
                                     task = task,
                                     latestRun = latestRun,
                                     liveProgress = liveProgress,
+                                    waiting = task.id in state.waitingIds,
                                     selected = task.id in state.selectedIds,
                                     inSelectionMode = inSelectionMode,
                                     onSyncNow = { viewModel.syncNow(task.id) },

@@ -56,3 +56,11 @@ ignore:
   # populated tree — needs a registered DocumentsProvider / the Android runtime and can't
   # run under Robolectric unit tests, same limitation as LocalStaging's copy paths.
   - "sync-worker/src/main/kotlin/app/lusk/virga/sync/SourceHealthCheck.kt"
+  # LUS-80 sync conditions: DeviceConditions only reads ConnectivityManager and
+  # BatteryManager state (the decision it feeds, unmetCondition, is unit-tested in
+  # SyncSchedulerTest); SyncActionReceiver is a BroadcastReceiver host; SyncConfirmDialog
+  # is a Compose dialog whose question text and flow are tested through PendingSync
+  # and the ViewModels.
+  - "sync-worker/src/main/kotlin/app/lusk/virga/sync/DeviceConditions.kt"
+  - "sync-worker/src/main/kotlin/app/lusk/virga/sync/SyncActionReceiver.kt"
+  - "feature/sync/src/main/kotlin/app/lusk/virga/feature/sync/SyncConfirmDialog.kt"

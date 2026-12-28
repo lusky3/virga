@@ -54,6 +54,7 @@ internal fun SyncTaskCard(
     selected: Boolean,
     inSelectionMode: Boolean,
     liveProgress: SyncProgress? = null,
+    waiting: Boolean = false,
     onSyncNow: () -> Unit,
     onCancelSync: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
@@ -64,7 +65,7 @@ internal fun SyncTaskCard(
     onOpenHistory: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val isActiveRun = latestRun?.status == SyncStatus.RUNNING ||
+    val isActiveRun = waiting || latestRun?.status == SyncStatus.RUNNING ||
         latestRun?.status == SyncStatus.QUEUED
     var overflowExpanded by remember { mutableStateOf(false) }
     val cardState = when {
@@ -128,6 +129,12 @@ internal fun SyncTaskCard(
                 )
                 if (liveProgress != null) {
                     LiveProgressLine(progress = liveProgress)
+                } else if (waiting) {
+                    Text(
+                        text = stringResource(R.string.sync_task_waiting_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 } else if (latestRun != null) {
                     LastRunLine(run = latestRun)
                 }

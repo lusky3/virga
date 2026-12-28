@@ -6,11 +6,13 @@ import app.lusk.virga.core.data.RemoteRepository
 import app.lusk.virga.core.data.StatsRepository
 import app.lusk.virga.core.data.SyncHistoryRepository
 import app.lusk.virga.core.data.SyncTaskRepository
+import app.lusk.virga.sync.SyncOrigin
 import app.lusk.virga.sync.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -66,6 +68,20 @@ class HomeViewModel @Inject constructor(
 
     /** Triggers an on-demand run of every enabled task ("Back up now"). */
     fun backUpNow() = viewModelScope.launch {
-        scheduler.syncAllEnabled()
+        val enabled = taskRepository.tasks.first().filter { it.enabled }
+        // One question for every task, not one per task.
+        if (!confirmGate.needsConfirmation(enabled)) scheduler.syncAllEnabled(SyncOrigin.REQUESTED)
     }
+
+    private val confirmGate = SyncConfirmGate(scheduler)
+
+    /** Set while the app is asking whether to sync although a Wi-Fi or charging setting is not met. */
+    val pendingSync: StateFlow<PendingSync?> = confirmGate.pending
+
+    /** The user said yes to the question in [pendingSync]: run it once, settings untouched. */
+    fun confirmPendingSync() {
+        viewModelScope.launch { confirmGate.confirm() }
+    }
+
+    fun dismissPendingSync() = confirmGate.dismiss()
 }

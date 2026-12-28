@@ -82,6 +82,12 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val pendingSync by viewModel.pendingSync.collectAsStateWithLifecycle()
+    SyncConfirmDialog(
+        pending = pendingSync,
+        onConfirm = viewModel::confirmPendingSync,
+        onDismiss = viewModel::dismissPendingSync,
+    )
     Scaffold(
         topBar = { TopAppBar(title = { Text(stringResource(R.string.home_title)) }) },
     ) { padding ->

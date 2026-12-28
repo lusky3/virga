@@ -33,4 +33,22 @@ class SyncProgressMonitor @Inject constructor(
             }
             .distinctUntilChanged()
     }
+
+    /**
+     * Ids of tasks that have a one-off sync queued but not started: it is waiting for the
+     * task's Wi-Fi, charging or storage setting (or for quiet hours to end).
+     */
+    fun waitingTaskIds(): Flow<Set<Long>> =
+        workManager.getWorkInfosByTagFlow(TAG_MANUAL_RUN)
+            .map { infos -> waitingTaskIdsOf(infos) }
+            .distinctUntilChanged()
 }
+
+/** Task ids of the [infos] that are queued and have not started. */
+internal fun waitingTaskIdsOf(infos: List<WorkInfo>): Set<Long> =
+    infos.filter { it.state == WorkInfo.State.ENQUEUED }
+        .flatMap { info -> info.tags.mapNotNull { tag -> taskIdOfTag(tag) } }
+        .toSet()
+
+private fun taskIdOfTag(tag: String): Long? =
+    if (tag.startsWith(TASK_TAG_PREFIX)) tag.removePrefix(TASK_TAG_PREFIX).toLongOrNull() else null

@@ -11,7 +11,9 @@ import androidx.work.WorkManager
  */
 
 /** Tag on every request (periodic, calendar occurrence, manual) of [taskId]. */
-internal fun taskTag(taskId: Long): String = "task:$taskId"
+internal fun taskTag(taskId: Long): String = "$TASK_TAG_PREFIX$taskId"
+
+internal const val TASK_TAG_PREFIX: String = "task:"
 
 /** Tag on every calendar occurrence of [taskId]. */
 internal fun calendarTag(taskId: Long): String = "cal:$taskId"

@@ -67,7 +67,8 @@ class SyncSchedulerTest {
 
     @Test
     fun syncNow_enqueuesOneTimeWorkWithTaskId() {
-        scheduler.syncNow(taskId = 42L)
+        stubTask(task(id = 42, intervalMinutes = null))
+        runBlocking { scheduler.syncNow(taskId = 42L, origin = SyncOrigin.REQUESTED) }
 
         val infos = workManager.getWorkInfosForUniqueWork("sync_task_42_now").get()
         // The work may transition to FAILED instantly because Hilt isn't wired
@@ -172,9 +173,10 @@ class SyncSchedulerTest {
 
     @Test
     fun syncNow_enqueuesWithCustomBackoffSeconds_withoutError() {
-        // B8: syncAllEnabled uses the internal overload; verify a custom backoffSeconds
-        // task enqueues correctly (WorkInfo is present, no exception).
-        scheduler.syncNow(taskId = 50L, backoffSeconds = 60L, backoffExponential = false)
+        // B8: a task with custom backoff settings enqueues correctly (WorkInfo is present,
+        // no exception).
+        stubTask(task(id = 50, intervalMinutes = null, backoffSeconds = 60L, backoffExponential = false))
+        runBlocking { scheduler.syncNow(taskId = 50L, origin = SyncOrigin.REQUESTED) }
 
         val infos = workManager.getWorkInfosForUniqueWork("sync_task_50_now").get()
         assertThat(infos).hasSize(1)
@@ -343,6 +345,230 @@ class SyncSchedulerTest {
 
     // --- B10: end ---
 
+    // --- LUS-80: a sync started now follows the task's own settings ---
+
+    private fun startNow(task: SyncTask, origin: SyncOrigin): WorkInfo {
+        stubTask(task)
+        runBlocking { scheduler.syncNow(task.id, origin) }
+        return workManager.getWorkInfosForUniqueWork("sync_task_${task.id}_now").get().single()
+    }
+
+    @Test
+    fun syncNow_automatic_wifiOnlyTask_requiresUnmeteredNetwork() {
+        val info = startNow(task(id = 201, intervalMinutes = null, wifiOnly = true), SyncOrigin.AUTOMATIC)
+
+        assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.UNMETERED)
+        assertThat(info.constraints.requiresStorageNotLow).isTrue()
+    }
+
+    @Test
+    fun syncNow_requested_wifiOnlyAndChargingTask_carriesBothConditions() {
+        val info = startNow(
+            task(id = 202, intervalMinutes = null, wifiOnly = true, requiresCharging = true),
+            SyncOrigin.REQUESTED,
+        )
+
+        assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.UNMETERED)
+        assertThat(info.constraints.requiresCharging).isTrue()
+        assertThat(info.constraints.requiresStorageNotLow).isTrue()
+    }
+
+    @Test
+    fun syncNow_requested_taskAllowingMobileData_onlyNeedsAConnection() {
+        val info = startNow(task(id = 203, intervalMinutes = null, wifiOnly = false), SyncOrigin.REQUESTED)
+
+        assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
+        assertThat(info.constraints.requiresCharging).isFalse()
+    }
+
+    @Test
+    fun syncNow_override_dropsWifiAndChargingButKeepsStorageCheck() {
+        val info = startNow(
+            task(id = 204, intervalMinutes = null, wifiOnly = true, requiresCharging = true),
+            SyncOrigin.OVERRIDE,
+        )
+
+        assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
+        assertThat(info.constraints.requiresCharging).isFalse()
+        assertThat(info.constraints.requiresStorageNotLow).isTrue()
+    }
+
+    @Test
+    fun syncNow_override_leavesTheTaskSettingsAlone() {
+        val task = task(id = 205, intervalMinutes = null, wifiOnly = true)
+        startNow(task, SyncOrigin.OVERRIDE)
+
+        runBlocking { scheduler.syncNow(205, SyncOrigin.REQUESTED) }
+
+        val info = workManager.getWorkInfosForUniqueWork("sync_task_205_now").get()
+            .single { !it.state.isFinished }
+        assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.UNMETERED)
+    }
+
+    private fun duringQuietHours(): Long {
+        val zone = java.time.ZoneId.systemDefault()
+        val twoAm = java.time.LocalDate.now(zone).atTime(2, 0).atZone(zone).toInstant().toEpochMilli()
+        every { preferencesRepository.preferences } returns flowOf(
+            AppPreferences(quietHoursEnabled = true, quietHoursStartMinutes = 0, quietHoursEndMinutes = 360),
+        )
+        scheduler.nowMs = { twoAm }
+        return twoAm
+    }
+
+    @Test
+    fun syncNow_automatic_duringQuietHours_waitsUntilTheyEnd() {
+        duringQuietHours()
+
+        val info = startNow(task(id = 206, intervalMinutes = null, wifiOnly = false), SyncOrigin.AUTOMATIC)
+
+        assertThat(info.initialDelayMillis).isEqualTo(4L * 60 * 60 * 1000)
+    }
+
+    @Test
+    fun syncNow_requested_duringQuietHours_startsAtOnce() {
+        duringQuietHours()
+
+        val info = startNow(task(id = 207, intervalMinutes = null, wifiOnly = false), SyncOrigin.REQUESTED)
+
+        assertThat(info.initialDelayMillis).isEqualTo(0L)
+    }
+
+    @Test
+    fun syncNow_override_duringQuietHours_startsAtOnce() {
+        duringQuietHours()
+
+        val info = startNow(task(id = 208, intervalMinutes = null, wifiOnly = false), SyncOrigin.OVERRIDE)
+
+        assertThat(info.initialDelayMillis).isEqualTo(0L)
+    }
+
+    @Test
+    fun syncNow_automatic_outsideQuietHours_startsAtOnce() {
+        every { preferencesRepository.preferences } returns flowOf(AppPreferences(quietHoursEnabled = false))
+
+        val info = startNow(task(id = 209, intervalMinutes = null), SyncOrigin.AUTOMATIC)
+
+        assertThat(info.initialDelayMillis).isEqualTo(0L)
+    }
+
+    @Test
+    fun syncAllEnabled_requested_attachesEachTasksOwnConstraints() = runBlocking {
+        coEvery { dao.observeAll() } returns flowOf(
+            listOf(
+                entity(id = 210, enabled = true).copy(wifiOnly = true),
+                entity(id = 211, enabled = true).copy(wifiOnly = false, requiresCharging = true),
+            ),
+        )
+        val localScheduler = SyncScheduler(context, SyncTaskRepository(dao), preferencesRepository)
+
+        localScheduler.syncAllEnabled(SyncOrigin.REQUESTED)
+
+        val wifi = workManager.getWorkInfosForUniqueWork("sync_task_210_now").get().single()
+        val charging = workManager.getWorkInfosForUniqueWork("sync_task_211_now").get().single()
+        assertThat(wifi.constraints.requiredNetworkType).isEqualTo(NetworkType.UNMETERED)
+        assertThat(charging.constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
+        assertThat(charging.constraints.requiresCharging).isTrue()
+    }
+
+    @Test
+    fun syncAllEnabled_override_dropsConstraintsOnEveryTask() = runBlocking {
+        coEvery { dao.observeAll() } returns flowOf(
+            listOf(entity(id = 212, enabled = true).copy(wifiOnly = true, requiresCharging = true)),
+        )
+        val localScheduler = SyncScheduler(context, SyncTaskRepository(dao), preferencesRepository)
+
+        localScheduler.syncAllEnabled(SyncOrigin.OVERRIDE)
+
+        val info = workManager.getWorkInfosForUniqueWork("sync_task_212_now").get().single()
+        assertThat(info.constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
+        assertThat(info.constraints.requiresCharging).isFalse()
+    }
+
+    @Test
+    fun syncNow_everyOneOffRunIsTaggedSoWaitingOnesCanBeListed() {
+        val info = startNow(task(id = 213, intervalMinutes = null), SyncOrigin.REQUESTED)
+
+        assertThat(info.tags).contains("manualrun")
+        assertThat(waitingTaskIdsOf(listOf(info))).containsExactly(213L)
+    }
+
+    @Test
+    fun syncNow_automatic_doesNotReplaceARequestThatIsAlreadyWaiting() {
+        val task = task(id = 214, intervalMinutes = null, wifiOnly = false)
+        val first = startNow(task, SyncOrigin.REQUESTED)
+
+        runBlocking { scheduler.syncNow(214, SyncOrigin.AUTOMATIC) }
+
+        val infos = workManager.getWorkInfosForUniqueWork("sync_task_214_now").get()
+        assertThat(infos.map { it.id }).containsExactly(first.id)
+    }
+
+    @Test
+    fun syncNow_override_replacesTheRequestThatIsWaiting() {
+        val task = task(id = 215, intervalMinutes = null, wifiOnly = true)
+        val first = startNow(task, SyncOrigin.REQUESTED)
+
+        runBlocking { scheduler.syncNow(215, SyncOrigin.OVERRIDE) }
+
+        val alive = workManager.getWorkInfosForUniqueWork("sync_task_215_now").get().filter { !it.state.isFinished }
+        assertThat(alive).hasSize(1)
+        assertThat(alive.single().id).isNotEqualTo(first.id)
+        assertThat(alive.single().constraints.requiredNetworkType).isEqualTo(NetworkType.CONNECTED)
+    }
+
+    @Test
+    fun syncNow_waitingRun_doesNotBlockOrDuplicateTheScheduledRun() {
+        val task = task(id = 216, intervalMinutes = 60, wifiOnly = true)
+        stubTask(task)
+        runBlocking { scheduler.schedule(task) }
+        runBlocking { scheduler.syncNow(216, SyncOrigin.REQUESTED) }
+
+        runBlocking { scheduler.schedule(task) }
+
+        val periodic = workManager.getWorkInfosForUniqueWork("sync_task_216").get().filter { !it.state.isFinished }
+        assertThat(periodic).hasSize(1)
+        assertThat(workManager.getWorkInfosForUniqueWork("sync_task_216_now").get().filter { !it.state.isFinished })
+            .hasSize(1)
+    }
+
+    @Test
+    fun cancelRun_cancelsASyncThatIsStillWaiting() {
+        val task = task(id = 217, intervalMinutes = null, wifiOnly = true)
+        startNow(task, SyncOrigin.REQUESTED)
+
+        runBlocking { scheduler.cancelRun(217) }
+
+        assertThat(workManager.getWorkInfosForUniqueWork("sync_task_217_now").get().map { it.state })
+            .containsExactly(WorkInfo.State.CANCELLED)
+    }
+
+    @Test
+    fun syncNow_unknownTask_enqueuesNothing() {
+        coEvery { dao.getById(218) } returns null
+
+        runBlocking { scheduler.syncNow(218, SyncOrigin.REQUESTED) }
+
+        assertThat(workManager.getWorkInfosForUniqueWork("sync_task_218_now").get()).isEmpty()
+    }
+
+    @Test
+    fun unmetCondition_namesTheSettingTheDeviceDoesNotMeet() {
+        val both = task(id = 219, intervalMinutes = null, wifiOnly = true, requiresCharging = true)
+
+        assertThat(unmetCondition(both, onUnmetered = false, charging = false)).isEqualTo(SyncCondition.WIFI)
+        assertThat(unmetCondition(both, onUnmetered = true, charging = false)).isEqualTo(SyncCondition.CHARGING)
+        assertThat(unmetCondition(both, onUnmetered = true, charging = true)).isNull()
+        assertThat(unmetCondition(both.copy(wifiOnly = false), onUnmetered = false, charging = true)).isNull()
+    }
+
+    @Test
+    fun unmetCondition_schedulerReadsItFromTheDeviceProbe() {
+        val task = task(id = 220, intervalMinutes = null)
+        scheduler.conditions = { SyncCondition.CHARGING }
+
+        assertThat(scheduler.unmetCondition(task)).isEqualTo(SyncCondition.CHARGING)
+    }
+
     @Test
     fun scheduleCalendar_quietHoursDisabled_enqueuesWithoutShifting() {
         // When quiet hours are off the calendar is scheduled normally.
@@ -400,7 +626,9 @@ class SyncSchedulerTest {
             id = task.id, name = task.name, sourcePath = task.sourcePath, remoteName = task.remoteName,
             remotePath = task.remotePath, direction = task.direction, intervalMinutes = task.intervalMinutes,
             scheduleDaysMask = task.scheduleDaysMask, scheduleHour = task.scheduleHour,
-            scheduleMinute = task.scheduleMinute,
+            scheduleMinute = task.scheduleMinute, wifiOnly = task.wifiOnly,
+            requiresCharging = task.requiresCharging, backoffSeconds = task.backoffSeconds,
+            backoffExponential = task.backoffExponential,
         )
     }
 
@@ -482,10 +710,10 @@ class SyncSchedulerTest {
     fun cancelRun_manualRun_keepsCalendarSchedule() {
         val task = calendarTask(id = 97, daysMask = 0x7F, hour = 2, minute = 0)
         blockWorkers = true
-        runBlocking { scheduler.schedule(task) }
-        scheduler.syncNow(97)
-        awaitState(workManager.getWorkInfosForUniqueWork("sync_task_97_now").get().single().id, WorkInfo.State.RUNNING)
         stubTask(task)
+        runBlocking { scheduler.schedule(task) }
+        runBlocking { scheduler.syncNow(97, SyncOrigin.REQUESTED) }
+        startAndAwaitRunning(workManager.getWorkInfosForUniqueWork("sync_task_97_now").get().single().id)
 
         runBlocking { scheduler.cancelRun(97) }
 
@@ -516,8 +744,9 @@ class SyncSchedulerTest {
     @Test
     fun cancel_removesScheduleAndRuns() {
         val task = calendarTask(id = 99, daysMask = 0x7F, hour = 2, minute = 0)
+        stubTask(task)
         runBlocking { scheduler.schedule(task) }
-        scheduler.syncNow(99)
+        runBlocking { scheduler.syncNow(99, SyncOrigin.REQUESTED) }
 
         scheduler.cancel(99)
 
@@ -766,6 +995,7 @@ class SyncSchedulerTest {
         id: Long,
         intervalMinutes: Int?,
         wifiOnly: Boolean = true,
+        requiresCharging: Boolean = false,
         enabled: Boolean = true,
         backoffSeconds: Long = 30L,
         backoffExponential: Boolean = true,
@@ -778,6 +1008,7 @@ class SyncSchedulerTest {
         direction = SyncDirection.UPLOAD,
         intervalMinutes = intervalMinutes,
         wifiOnly = wifiOnly,
+        requiresCharging = requiresCharging,
         enabled = enabled,
         backoffSeconds = backoffSeconds,
         backoffExponential = backoffExponential,

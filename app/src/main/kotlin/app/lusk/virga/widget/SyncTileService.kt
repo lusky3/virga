@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import app.lusk.virga.R
+import app.lusk.virga.sync.SyncOrigin
 import app.lusk.virga.sync.TAG_SYNC_ALL
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +45,7 @@ class SyncTileService : TileService() {
                 VirgaWidgetEntryPoint::class.java,
             )
             val scheduler = entryPoint.syncScheduler()
-            runCatching { scheduler.syncAllEnabled() }
+            runCatching { scheduler.syncAllEnabled(SyncOrigin.REQUESTED) }
         }
     }
 

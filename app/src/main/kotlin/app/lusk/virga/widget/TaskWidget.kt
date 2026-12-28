@@ -34,6 +34,7 @@ import androidx.glance.text.TextStyle
 import app.lusk.virga.R
 import app.lusk.virga.core.common.model.SyncTask
 import dagger.hilt.android.EntryPointAccessors
+import app.lusk.virga.sync.SyncOrigin
 
 /** Preferences key for the task ID bound to a specific widget instance. */
 internal val boundTaskIdKey = longPreferencesKey("bound_task_id")
@@ -249,7 +250,7 @@ class TaskSyncActionCallback : ActionCallback {
             VirgaWidgetEntryPoint::class.java,
         ).syncScheduler()
 
-        runCatching { scheduler.syncNow(taskId) }
+        runCatching { scheduler.syncNow(taskId, SyncOrigin.REQUESTED) }
             .onFailure { Log.w(TAG, "syncNow failed for taskId=$taskId", it) }
     }
 

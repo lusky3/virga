@@ -28,6 +28,7 @@ import androidx.glance.text.TextStyle
 import app.lusk.virga.R
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.flow.first
+import app.lusk.virga.sync.SyncOrigin
 
 class SyncWidget : GlanceAppWidget() {
 
@@ -105,7 +106,7 @@ class SyncAllActionCallback : ActionCallback {
             VirgaWidgetEntryPoint::class.java,
         )
         val scheduler = entryPoint.syncScheduler()
-        runCatching { scheduler.syncAllEnabled() }
+        runCatching { scheduler.syncAllEnabled(SyncOrigin.REQUESTED) }
     }
 }
 

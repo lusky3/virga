@@ -181,7 +181,7 @@ class EventTriggerCoordinator @Inject constructor(
                                     debounceJob = s.launch(confinement) {
                                         runCatching {
                                             delay(WIFI_DEBOUNCE_MS)
-                                            scheduler.syncAllEnabled()
+                                            scheduler.syncAllEnabled(SyncOrigin.AUTOMATIC)
                                         }.onFailure { e ->
                                             if (e is CancellationException) throw e
                                             Log.w(TAG, "wifi-connect trigger failed", e)
@@ -232,7 +232,7 @@ class EventTriggerCoordinator @Inject constructor(
                                     debounceJob = s.launch(confinement) {
                                         runCatching {
                                             delay(CHARGE_DEBOUNCE_MS)
-                                            scheduler.syncAllEnabled()
+                                            scheduler.syncAllEnabled(SyncOrigin.AUTOMATIC)
                                         }.onFailure { e ->
                                             if (e is CancellationException) throw e
                                             Log.w(TAG, "charge-connect trigger failed", e)

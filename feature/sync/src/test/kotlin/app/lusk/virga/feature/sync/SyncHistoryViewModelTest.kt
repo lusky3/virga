@@ -10,13 +10,13 @@ import app.lusk.virga.core.common.model.SyncStatus
 import app.lusk.virga.core.common.model.SyncTask
 import app.lusk.virga.core.data.SyncHistoryRepository
 import app.lusk.virga.core.data.SyncTaskRepository
+import app.lusk.virga.sync.SyncOrigin
 import app.lusk.virga.sync.SyncScheduler
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -200,12 +200,13 @@ class SyncHistoryViewModelTest {
     // --- retryRun -----------------------------------------------------------
 
     @Test
-    fun retryRun_callsSchedulerSyncNowWithTaskId() {
+    fun retryRun_callsSchedulerSyncNowWithTaskId() = runTest(mainDispatcher.dispatcher) {
         val theRun = run(id = 20, taskId = 7L)
 
         viewModel().retryRun(theRun)
+        advanceUntilIdle()
 
-        verify(exactly = 1) { scheduler.syncNow(7L) }
+        coVerify(exactly = 1) { scheduler.syncNow(7L, SyncOrigin.REQUESTED) }
     }
 
     // --- clearHistory -------------------------------------------------------

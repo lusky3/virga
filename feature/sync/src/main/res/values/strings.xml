@@ -406,6 +406,16 @@
     </plurals>
 
     <!-- Task list snackbar messages -->
+    <string name="sync_confirm_title">Sync now?</string>
+    <string name="sync_confirm_wifi_one">This task is set to Wi-Fi only. Sync now using mobile data?</string>
+    <string name="sync_confirm_charging_one">This task is set to sync only while charging. Sync now on battery?</string>
+    <string name="sync_confirm_wifi_many">Some of these tasks are set to Wi-Fi only. Sync them now using mobile data?</string>
+    <string name="sync_confirm_charging_many">Some of these tasks are set to sync only while charging. Sync them now on battery?</string>
+    <string name="sync_confirm_both_many">Some of these tasks are set to Wi-Fi only or to sync only while charging. Sync them now anyway?</string>
+    <string name="sync_confirm_action">Sync now</string>
+    <string name="sync_confirm_cancel">Cancel</string>
+    <string name="sync_status_waiting">Waiting</string>
+    <string name="sync_task_waiting_note">Waiting for Wi-Fi, charging or quiet hours to end. It will start by itself.</string>
     <string name="sync_tasks_msg_sync_started">Sync started</string>
     <string name="sync_tasks_msg_task_duplicated">Task duplicated</string>
     <string name="sync_tasks_msg_no_enabled_tasks">No enabled tasks</string>

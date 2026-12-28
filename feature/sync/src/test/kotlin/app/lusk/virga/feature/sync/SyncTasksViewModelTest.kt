@@ -12,6 +12,8 @@ import app.lusk.virga.core.common.model.LifetimeStats
 import app.lusk.virga.core.common.model.SyncRun
 import app.lusk.virga.core.common.model.SyncTask
 import app.lusk.virga.sync.SyncProgressMonitor
+import app.lusk.virga.sync.SyncCondition
+import app.lusk.virga.sync.SyncOrigin
 import app.lusk.virga.sync.SyncScheduler
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
@@ -40,6 +42,7 @@ class SyncTasksViewModelTest {
     private val runsFlow = MutableStateFlow<List<SyncRun>>(emptyList())
     private val taskRepository: SyncTaskRepository = mockk(relaxed = true) {
         every { tasks } returns tasksFlow
+        coEvery { getTask(any()) } answers { tasksFlow.value.firstOrNull { it.id == firstArg<Long>() } }
     }
     private val historyRepository: SyncHistoryRepository = mockk(relaxed = true) {
         every { recentRuns } returns runsFlow
@@ -52,9 +55,13 @@ class SyncTasksViewModelTest {
     private val statsRepository: StatsRepository = mockk(relaxed = true) {
         every { stats } returns statsFlow
     }
-    private val scheduler: SyncScheduler = mockk(relaxed = true)
+    private val scheduler: SyncScheduler = mockk(relaxed = true) {
+        every { unmetCondition(any()) } returns null
+    }
+    private val waitingFlow = MutableStateFlow<Set<Long>>(emptySet())
     private val progressMonitor: SyncProgressMonitor = mockk(relaxed = true) {
         every { progressFor(any()) } returns flowOf(null)
+        every { waitingTaskIds() } returns waitingFlow
     }
     // Resolve the snackbar message resources to their English text so the
     // message-content assertions below stay meaningful.
@@ -132,10 +139,103 @@ class SyncTasksViewModelTest {
     // --- pre-existing tests -------------------------------------------------
 
     @Test
-    fun syncNow_delegatesToScheduler() {
+    fun syncNow_delegatesToScheduler() = runTest(mainDispatcher.dispatcher) {
+        tasksFlow.value = listOf(task(id = 42))
         viewModel().syncNow(taskId = 42L)
+        advanceUntilIdle()
 
-        verify(exactly = 1) { scheduler.syncNow(42L) }
+        coVerify(exactly = 1) { scheduler.syncNow(42L, SyncOrigin.REQUESTED) }
+    }
+
+    @Test
+    fun syncNow_conditionNotMet_asksFirstAndStartsNothing() = runTest(mainDispatcher.dispatcher) {
+        tasksFlow.value = listOf(task(id = 42))
+        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        val vm = viewModel()
+
+        vm.syncNow(taskId = 42L)
+        advanceUntilIdle()
+
+        assertThat(vm.pendingSync.value).isEqualTo(PendingSync(listOf(42L), setOf(SyncCondition.WIFI)))
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
+    }
+
+    @Test
+    fun confirmPendingSync_runsOnceOverridingTheSettings() = runTest(mainDispatcher.dispatcher) {
+        tasksFlow.value = listOf(task(id = 42))
+        every { scheduler.unmetCondition(any()) } returns SyncCondition.CHARGING
+        val vm = viewModel()
+        vm.syncNow(taskId = 42L)
+        advanceUntilIdle()
+
+        vm.confirmPendingSync()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { scheduler.syncNow(42L, SyncOrigin.OVERRIDE) }
+        coVerify(exactly = 0) { scheduler.syncNow(any(), SyncOrigin.REQUESTED) }
+        coVerify(exactly = 0) { scheduler.schedule(any(), any()) }
+        assertThat(vm.pendingSync.value).isNull()
+    }
+
+    @Test
+    fun dismissPendingSync_startsNothing() = runTest(mainDispatcher.dispatcher) {
+        tasksFlow.value = listOf(task(id = 42))
+        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        val vm = viewModel()
+        vm.syncNow(taskId = 42L)
+        advanceUntilIdle()
+
+        vm.dismissPendingSync()
+        advanceUntilIdle()
+
+        assertThat(vm.pendingSync.value).isNull()
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
+    }
+
+    @Test
+    fun syncAllEnabled_conditionsNotMetForSeveralTasks_asksOnceForAll() = runTest(mainDispatcher.dispatcher) {
+        tasksFlow.value = listOf(task(id = 1), task(id = 2), task(id = 3, enabled = false))
+        every { scheduler.unmetCondition(any()) } returns SyncCondition.WIFI
+        val vm = viewModel()
+
+        vm.syncAllEnabled()
+        advanceUntilIdle()
+
+        assertThat(vm.pendingSync.value?.taskIds).containsExactly(1L, 2L)
+        coVerify(exactly = 0) { scheduler.syncAllEnabled(any()) }
+
+        vm.confirmPendingSync()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { scheduler.syncNow(1L, SyncOrigin.OVERRIDE) }
+        coVerify(exactly = 1) { scheduler.syncNow(2L, SyncOrigin.OVERRIDE) }
+        coVerify(exactly = 0) { scheduler.syncNow(3L, any()) }
+    }
+
+    @Test
+    fun bulkRun_conditionsNotMetForSeveralTasks_asksOnce() = runTest(mainDispatcher.dispatcher) {
+        tasksFlow.value = listOf(task(id = 1), task(id = 2))
+        every { scheduler.unmetCondition(any()) } returns SyncCondition.CHARGING
+        val vm = viewModel()
+        vm.toggleSelection(1L)
+        vm.toggleSelection(2L)
+
+        vm.bulkRun()
+        advanceUntilIdle()
+
+        assertThat(vm.pendingSync.value?.taskIds).containsExactly(1L, 2L)
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
+    }
+
+    @Test
+    fun uiState_listsTasksWhoseSyncIsWaiting() = runTest(mainDispatcher.dispatcher) {
+        val vm = viewModel()
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+        waitingFlow.value = setOf(7L)
+        advanceUntilIdle()
+
+        assertThat(vm.uiState.value.waitingIds).containsExactly(7L)
+        job.cancel()
     }
 
     @Test
@@ -488,13 +588,14 @@ class SyncTasksViewModelTest {
         val job = backgroundScope.launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
+        tasksFlow.value = listOf(task(id = 1), task(id = 2))
         vm.toggleSelection(1L)
         vm.toggleSelection(2L)
         vm.bulkRun()
         advanceUntilIdle()
 
-        verify(exactly = 1) { scheduler.syncNow(1L) }
-        verify(exactly = 1) { scheduler.syncNow(2L) }
+        coVerify(exactly = 1) { scheduler.syncNow(1L, SyncOrigin.REQUESTED) }
+        coVerify(exactly = 1) { scheduler.syncNow(2L, SyncOrigin.REQUESTED) }
         assertThat(vm.uiState.value.selectedIds).isEmpty()
         job.cancel()
     }
@@ -590,7 +691,7 @@ class SyncTasksViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { scheduler.cancelAllRuns() }
-        coVerify(exactly = 0) { scheduler.syncAllEnabled() }
+        coVerify(exactly = 0) { scheduler.syncAllEnabled(any()) }
     }
 
     // --- syncAllEnabled -----------------------------------------------------
@@ -599,15 +700,16 @@ class SyncTasksViewModelTest {
     fun syncAllEnabled_delegatesToSchedulerAndMessagesFromCount() = runTest(mainDispatcher.dispatcher) {
         // Enabled-only filtering now lives in SyncScheduler.syncAllEnabled (covered by
         // SyncSchedulerTest); the VM delegates and messages off the returned count.
-        coEvery { scheduler.syncAllEnabled() } returns 2
+        tasksFlow.value = listOf(task(id = 1), task(id = 2))
+        coEvery { scheduler.syncAllEnabled(SyncOrigin.REQUESTED) } returns 2
         val vm = viewModel()
         val job = backgroundScope.launch { vm.uiState.collect {} }
 
         vm.syncAllEnabled()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { scheduler.syncAllEnabled() }
-        verify(exactly = 0) { scheduler.syncNow(any()) }
+        coVerify(exactly = 1) { scheduler.syncAllEnabled(SyncOrigin.REQUESTED) }
+        coVerify(exactly = 0) { scheduler.syncNow(any(), any()) }
         // count > 0 → the "syncing N" message, not the empty-state message.
         assertThat(vm.uiState.value.message).isNotEqualTo("No enabled tasks")
         job.cancel()

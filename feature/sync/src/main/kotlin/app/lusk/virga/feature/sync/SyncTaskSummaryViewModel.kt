@@ -12,6 +12,7 @@ import app.lusk.virga.sync.CheckUseCase
 import app.lusk.virga.sync.DryRunResult
 import app.lusk.virga.sync.DryRunUseCase
 import app.lusk.virga.sync.SyncProgressMonitor
+import app.lusk.virga.sync.SyncOrigin
 import app.lusk.virga.sync.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +32,8 @@ data class SyncTaskSummaryUiState(
     val runs: List<SyncRun> = emptyList(),
     val liveProgress: SyncProgress? = null,
     val loading: Boolean = true,
+    /** A one-off sync is queued and waiting for Wi-Fi, charging or quiet hours to end. */
+    val waiting: Boolean = false,
 )
 
 /**
@@ -111,15 +114,42 @@ class SyncTaskSummaryViewModel @Inject constructor(
                     taskRepository.task(id),
                     historyRepository.runsForTask(id),
                     progressMonitor.progressFor(id),
-                ) { task, runs, progress ->
-                    SyncTaskSummaryUiState(task = task, runs = runs, liveProgress = progress, loading = false)
+                    progressMonitor.waitingTaskIds(),
+                ) { task, runs, progress, waiting ->
+                    SyncTaskSummaryUiState(
+                        task = task,
+                        runs = runs,
+                        liveProgress = progress,
+                        loading = false,
+                        waiting = id in waiting,
+                    )
                 }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SyncTaskSummaryUiState())
 
+    private val confirmGate = SyncConfirmGate(scheduler)
+
+    /** Set while the app is asking whether to sync although a Wi-Fi or charging setting is not met. */
+    val pendingSync: StateFlow<PendingSync?> = confirmGate.pending
+
+    /** Starts a sync, or asks first when the task's Wi-Fi-only or charging-only setting is not met. */
     fun syncNow() {
-        taskId.value?.let { scheduler.syncNow(it) }
+        taskId.value?.let { id ->
+            viewModelScope.launch {
+                val task = taskRepository.getTask(id)
+                if (task != null && !confirmGate.needsConfirmation(listOf(task))) {
+                    scheduler.syncNow(id, SyncOrigin.REQUESTED)
+                }
+            }
+        }
     }
+
+    /** The user said yes to the question in [pendingSync]: run it once, settings untouched. */
+    fun confirmPendingSync() {
+        viewModelScope.launch { confirmGate.confirm() }
+    }
+
+    fun dismissPendingSync() = confirmGate.dismiss()
 
     fun cancelSync() {
         taskId.value?.let { id -> viewModelScope.launch { scheduler.cancelRun(id) } }
