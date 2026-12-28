@@ -37,6 +37,7 @@ class SyncSchedulerTest {
     private lateinit var repository: SyncTaskRepository
     private lateinit var scheduler: SyncScheduler
     private var blockWorkers = false
+    @Volatile private var releaseWorkers = false
     private val preferencesRepository: PreferencesRepository = mockk {
         every { preferences } returns flowOf(AppPreferences())
     }
@@ -54,7 +55,7 @@ class SyncSchedulerTest {
                         workerClassName: String,
                         workerParameters: androidx.work.WorkerParameters,
                     ): androidx.work.ListenableWorker? =
-                        if (blockWorkers) BlockingWorker(appContext, workerParameters) else null
+                        if (blockWorkers) BlockingWorker(appContext, workerParameters) { releaseWorkers } else null
                 })
                 .build(),
         )
@@ -385,6 +386,13 @@ class SyncSchedulerTest {
 
     private fun driver() = WorkManagerTestInitHelper.getTestDriver(context)!!
 
+    /** Lets a queued run start (delay and constraints met) and waits until it is RUNNING. */
+    private fun startAndAwaitRunning(id: java.util.UUID) {
+        driver().setInitialDelayMet(id)
+        driver().setAllConstraintsMet(id)
+        awaitState(id, WorkInfo.State.RUNNING)
+    }
+
     private fun alive() = allSyncWork().filter { !it.state.isFinished }
 
     private fun stubTask(task: SyncTask) {
@@ -398,16 +406,19 @@ class SyncSchedulerTest {
 
     @Test
     fun calendarRunStartedAtDueTime_failure_leavesNextOccurrenceQueued() {
-        // The faithful case: the run arms the next occurrence while it is running (the
+        // The faithful case: the run arms the next occurrence while it is RUNNING (the
         // clock is at its due time), then fails. The next one must not be its dependent.
+        blockWorkers = true
+        releaseWorkers = false
         val task = calendarTask(id = 91, daysMask = 0x7F, hour = 2, minute = 0)
         runBlocking { scheduler.schedule(task) }
         val running = allSyncWork().single()
+        startAndAwaitRunning(running.id)
         scheduler.nowMs = { System.currentTimeMillis() + running.initialDelayMillis + 1_000 }
         runBlocking { scheduler.schedule(task) }
         assertThat(alive()).hasSize(2)
 
-        driver().setInitialDelayMet(running.id)
+        releaseWorkers = true
         awaitState(running.id, WorkInfo.State.FAILED)
 
         assertThat(alive().map { it.state }).containsExactly(WorkInfo.State.ENQUEUED)
@@ -419,8 +430,7 @@ class SyncSchedulerTest {
         val task = calendarTask(id = 92, daysMask = 0x7F, hour = 2, minute = 0)
         runBlocking { scheduler.schedule(task) }
         val running = allSyncWork().single()
-        driver().setInitialDelayMet(running.id)
-        awaitState(running.id, WorkInfo.State.RUNNING)
+        startAndAwaitRunning(running.id)
         scheduler.nowMs = { System.currentTimeMillis() + running.initialDelayMillis + 1_000 }
         runBlocking { scheduler.schedule(task) }
         stubTask(task)
@@ -459,8 +469,7 @@ class SyncSchedulerTest {
         blockWorkers = true
         runBlocking { scheduler.schedule(calendarTask(id = 95, daysMask = 0x7F, hour = 2, minute = 0)) }
         val running = allSyncWork().single()
-        driver().setInitialDelayMet(running.id)
-        awaitState(running.id, WorkInfo.State.RUNNING)
+        startAndAwaitRunning(running.id)
 
         runBlocking { scheduler.schedule(calendarTask(id = 95, daysMask = 0x7F, hour = 3, minute = 0)) }
 
@@ -471,8 +480,10 @@ class SyncSchedulerTest {
     @Test
     fun cancelRun_manualRun_keepsCalendarSchedule() {
         val task = calendarTask(id = 97, daysMask = 0x7F, hour = 2, minute = 0)
+        blockWorkers = true
         runBlocking { scheduler.schedule(task) }
         scheduler.syncNow(97)
+        awaitState(workManager.getWorkInfosForUniqueWork("sync_task_97_now").get().single().id, WorkInfo.State.RUNNING)
         stubTask(task)
 
         runBlocking { scheduler.cancelRun(97) }
@@ -490,13 +501,12 @@ class SyncSchedulerTest {
         stubTask(task)
         runBlocking { scheduler.schedule(task) }
         val first = allSyncWork().single().id
-        driver().setAllConstraintsMet(first)
-        awaitState(first, WorkInfo.State.RUNNING)
+        startAndAwaitRunning(first)
 
         runBlocking { scheduler.cancelRun(98) }
 
-        awaitState(first, WorkInfo.State.CANCELLED)
         val next = alive().single()
+        assertThat(next.id).isNotEqualTo(first)
         assertThat(next.state).isEqualTo(WorkInfo.State.ENQUEUED)
         assertThat(next.periodicityInfo).isNotNull()
         assertThat(next.initialDelayMillis).isAtLeast(60L * 60 * 1000)
@@ -634,13 +644,14 @@ class SyncSchedulerTest {
     )
 }
 
-/** Stands in for SyncWorker: a run that stays RUNNING until it is cancelled. */
+/** Stands in for SyncWorker: a run that stays RUNNING until cancelled, or fails once [release] is true. */
 private class BlockingWorker(
     context: Context,
     params: androidx.work.WorkerParameters,
+    private val release: () -> Boolean,
 ) : androidx.work.CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        kotlinx.coroutines.delay(Long.MAX_VALUE)
-        return Result.success()
+        while (!release()) kotlinx.coroutines.delay(20)
+        return Result.failure()
     }
 }
