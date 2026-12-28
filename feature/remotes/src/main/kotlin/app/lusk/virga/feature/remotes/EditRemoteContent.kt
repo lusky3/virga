@@ -42,7 +42,7 @@ internal fun EditRemoteContent(
             updateEdit { it.copy(values = initial, seededForRemote = editMode.remoteName) }
         }
     }
-    val editValues = remember(state.editDraft.values) {
+    val editValues = remember(state.editDraft.values, updateEdit) {
         DraftMutableMap(state.editDraft.values) { transform ->
             updateEdit { it.copy(values = transform(it.values)) }
         }

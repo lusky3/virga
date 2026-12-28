@@ -224,6 +224,10 @@ internal class DraftMutableMap(
     override val entries: MutableSet<MutableMap.MutableEntry<String, String>>
         get() = backing.entries
 
+    override fun get(key: String): String? = backing[key]
+
+    override fun containsKey(key: String): Boolean = backing.containsKey(key)
+
     override fun put(key: String, value: String): String? {
         val prev = backing.put(key, value)
         onTransform { current -> current + (key to value) }

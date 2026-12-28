@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -201,6 +203,11 @@ class RemotesViewModel @Inject constructor(
                 addDraft = AddRemoteDraft(),
             )
         }
+    }
+
+    private fun recordAddDraftError(error: String?, sessionId: Long) {
+        if (sessionId != addSessionId || error == null) return
+        transient.update { it.copy(addDraft = it.addDraft.copy(error = error)) }
     }
 
     /** Quota fetch results, in-flight set, and the refresh epoch, kept in one flow
@@ -407,6 +414,7 @@ class RemotesViewModel @Inject constructor(
             val options = allOptionsForBackend(trimmedType)
             val sensitiveKeys = options?.let { sensitiveKeysFrom(it, params) } ?: emptySet()
             val result = repository.addRemote(name.trim(), trimmedType, params, sensitiveKeys)
+            val errorMsg = result.exceptionOrNull()?.toUserMessage()
             if (result.isSuccess) {
                 pendingRemoteResult.created(name.trim())
                 markAccountAdded(name.trim(), sessionId)
@@ -421,8 +429,10 @@ class RemotesViewModel @Inject constructor(
                     else -> null
                 }
                 if (warning != null) transient.update { it.copy(message = warning) }
+            } else {
+                recordAddDraftError(errorMsg, sessionId)
             }
-            onResult(result.isSuccess, result.exceptionOrNull()?.toUserMessage())
+            onResult(result.isSuccess, errorMsg)
         }
     }
 
@@ -545,6 +555,7 @@ class RemotesViewModel @Inject constructor(
                 password = password,
                 salt = saltOrNull,
             )
+            val errorMsg = result.exceptionOrNull()?.toUserMessage()
             if (result.isSuccess) {
                 pendingRemoteResult.created(name.trim())
                 markAccountAdded(name.trim(), sessionId)
@@ -553,8 +564,10 @@ class RemotesViewModel @Inject constructor(
                         message = context.getString(R.string.remotes_msg_crypt_created, name.trim()),
                     )
                 }
+            } else {
+                recordAddDraftError(errorMsg, sessionId)
             }
-            onResult(result.isSuccess, result.exceptionOrNull()?.toUserMessage())
+            onResult(result.isSuccess, errorMsg)
         }
     }
 
@@ -680,15 +693,22 @@ class RemotesViewModel @Inject constructor(
             return
         }
         transient.update { it.copy(reauthInProgress = it.reauthInProgress + remoteName) }
-        val hasClientId = hasOAuthClientId(
-            provider.id,
-            oauthConfig,
-            customClientIdsFlow.value.orEmpty(),
-        )
-        if (hasClientId) {
-            viewModelScope.launch { systemOAuth.start(provider, remoteName, isReauth = true) }
-        } else {
-            daemonOAuth.start(provider.type, remoteName, isReauth = true)
+        viewModelScope.launch {
+            val savedClientIds = customClientIdsFlow.filterNotNull().first()
+            if (remoteName in transient.value.reauthInProgress) {
+                val hasClientId = hasOAuthClientId(provider.id, oauthConfig, savedClientIds)
+                if (hasClientId) {
+                    systemOAuth.start(provider, remoteName, isReauth = true)
+                } else {
+                    daemonOAuth.start(
+                        DaemonOAuthStartRequest(
+                            type = provider.type,
+                            name = remoteName,
+                            isReauth = true,
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -882,10 +902,8 @@ class RemotesViewModel @Inject constructor(
         onLaunchUrl = { _launchUrl.value = it },
         onReauthComplete = { name, _ -> clearReauthInProgress(name) },
         // BYO-Google-with-secret: hand off to the daemon flow so the app redirect isn't needed.
-        // isReauth is threaded through so re-auth flows don't delete pre-existing remotes.
-        onDaemonOAuth = { type, name, clientId, clientSecret, isReauth ->
-            daemonOAuth.start(type, name, clientId, clientSecret, isReauth)
-        },
+        // Preserves isReauth and the originating addSessionId from SystemOAuthFlow.start.
+        onDaemonOAuth = daemonOAuth::start,
         onAccountAdded = ::markAccountAdded,
         ownerId = oauthOwnerId,
         currentAddSessionId = { addSessionId },
@@ -910,7 +928,15 @@ class RemotesViewModel @Inject constructor(
         clientId: String? = null,
         clientSecret: String? = null,
         forcePasteToken: Boolean = false,
-    ) = daemonOAuth.start(type, name, clientId, clientSecret, forcePasteToken = forcePasteToken)
+    ) = daemonOAuth.start(
+        DaemonOAuthStartRequest(
+            type = type,
+            name = name,
+            clientId = clientId,
+            clientSecret = clientSecret,
+            forcePasteToken = forcePasteToken,
+        ),
+    )
 
     /**
      * Forwards the token the user pasted (output of `rclone authorize` run on

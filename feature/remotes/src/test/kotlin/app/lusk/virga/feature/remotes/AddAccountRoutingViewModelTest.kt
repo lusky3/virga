@@ -19,6 +19,7 @@ import app.lusk.virga.core.rclone.oauth.OAuthStore
 import app.lusk.virga.core.rclone.oauth.OAuthTokenExchanger
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -522,4 +523,203 @@ class AddAccountRoutingViewModelTest {
             ),
         ).isFalse()
     }
+
+    @Test
+    fun `stale add and crypt failures after dismiss and reopen do not write into new draft`() =
+        runTest(mainDispatcher.dispatcher) {
+            val addGate = CompletableDeferred<Result<Unit>>()
+            val cryptGate = CompletableDeferred<Result<Unit>>()
+            coEvery { repository.addRemote("old-s3", any(), any(), any()) } coAnswers { addGate.await() }
+            coEvery { repository.addCryptRemote("old-crypt", any(), any(), any()) } coAnswers { cryptGate.await() }
+            val vm = createViewModel(builtInConfig())
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.openAddSheet()
+            vm.addRemote("old-s3", "s3", emptyMap()) { _, _ -> }
+            vm.createCrypt("old-crypt", "base", "", "EXAMPLE_CRED", "") { _, _ -> }
+            runCurrent()
+
+            vm.dismissAddSheet()
+            vm.openAddSheet()
+            vm.updateAddDraft { it.copy(name = "fresh-draft") }
+            advanceUntilIdle()
+
+            addGate.complete(Result.failure(RuntimeException("old add failed")))
+            cryptGate.complete(Result.failure(RuntimeException("old crypt failed")))
+            advanceUntilIdle()
+
+            assertThat(vm.uiState.value.addDraft.name).isEqualTo("fresh-draft")
+            assertThat(vm.uiState.value.addDraft.error).isNull()
+            collector.cancel()
+        }
+
+    @Test
+    fun `BYO Google daemon handoff preserves originating add session across suspended key reads`() =
+        runTest(mainDispatcher.dispatcher) {
+            val idGate = CompletableDeferred<String?>()
+            coEvery { keyStore.clientId(OAuthProviders.GoogleDrive.id) } coAnswers { idGate.await() }
+            coEvery { keyStore.clientSecret(OAuthProviders.GoogleDrive.id) } returns "EXAMPLE_KEY"
+            val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(
+                DaemonOAuthOrchestrator.State.Complete("first-drive"),
+            )
+            val orchestrator: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) {
+                every { state } returns states
+            }
+            coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+                firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            }
+            coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
+            val vm = createViewModel(builtInConfig())
+            vm.daemonOAuthOrchestratorFactory = { orchestrator }
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.openAddSheet()
+            vm.startOAuth(OAuthProviders.GoogleDrive, "first-drive")
+            runCurrent()
+
+            // Dismiss session A and open session B while clientId() is still suspended.
+            vm.dismissAddSheet()
+            vm.openAddSheet()
+            vm.updateAddDraft { it.copy(name = "session-b-draft") }
+            runCurrent()
+
+            idGate.complete("EXAMPLE_BYO_GID")
+            advanceUntilIdle()
+
+            assertThat(vm.uiState.value.addSheetOpen).isTrue()
+            assertThat(vm.uiState.value.addDraft.name).isEqualTo("session-b-draft")
+            assertThat(vm.uiState.value.addedRemoteName).isNull()
+            collector.cancel()
+        }
+
+    @Test
+    fun `superseded daemon run finally does not clear a newer run state`() =
+        runTest(mainDispatcher.dispatcher) {
+            val refreshGate = CompletableDeferred<Result<Unit>>()
+            val statesA = MutableStateFlow<DaemonOAuthOrchestrator.State>(
+                DaemonOAuthOrchestrator.State.Complete("first"),
+            )
+            val statesB = MutableStateFlow<DaemonOAuthOrchestrator.State>(
+                DaemonOAuthOrchestrator.State.AwaitingFieldInput("drive_id", "drive_id", "Pick drive"),
+            )
+            val orchA: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) { every { state } returns statesA }
+            val orchB: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) { every { state } returns statesB }
+            var calls = 0
+            coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+                firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            }
+            coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
+            coEvery { repository.refresh() } coAnswers { refreshGate.await() }
+            val vm = createViewModel(fdroidBlankConfig())
+            vm.daemonOAuthOrchestratorFactory = { if (calls++ == 0) orchA else orchB }
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // Run A finishes withDaemonForOAuth and suspends inside repository.refresh().
+            vm.startDaemonOAuth(type = "onedrive", name = "first")
+            runCurrent()
+
+            // User cancels A (clearing oauthInProgress) and starts run B while A is still in refresh().
+            vm.cancelOAuth()
+            vm.updateAddDraft { it.copy(daemon = DaemonOAuthDraft(fieldAnswer = "EXAMPLE_B_ANS")) }
+            vm.startDaemonOAuth(type = "onedrive", name = "second")
+            runCurrent()
+            assertThat(vm.uiState.value.daemonOAuthFieldPrompt?.optionName).isEqualTo("drive_id")
+
+            // Now run A finishes refresh() and hits its finally block; run B must stay intact.
+            refreshGate.complete(Result.success(Unit))
+            runCurrent()
+
+            assertThat(vm.uiState.value.oauthInProgress).isTrue()
+            assertThat(vm.uiState.value.daemonOAuthFieldPrompt?.optionName).isEqualTo("drive_id")
+            assertThat(vm.uiState.value.addDraft.daemon.fieldAnswer).isEqualTo("EXAMPLE_B_ANS")
+
+            statesB.value = DaemonOAuthOrchestrator.State.Cancelled
+            advanceUntilIdle()
+            collector.cancel()
+        }
+
+    @Test
+    fun `reauthRemote awaits saved client IDs before routing and passes isReauth to orchestrator`() =
+        runTest(mainDispatcher.dispatcher) {
+            val pendingIds = MutableSharedFlow<Map<String, String>>(replay = 0)
+            val pendingKeyStore: OAuthKeyStore = mockk(relaxed = true) {
+                every { clientIds } returns pendingIds
+                coEvery { clientId(OAuthProviders.Dropbox.id) } returns "EXAMPLE_DBX_ID"
+            }
+            every { tokenExchanger.authorizeUrl(any()) } returns "https://www.dropbox.com/oauth2/authorize"
+            remotesFlow.value = listOf(Remote("my-dbx", "dropbox", needsReauth = true))
+            val vm = RemotesViewModel(
+                context = context,
+                repository = repository,
+                oauthConfig = fdroidBlankConfig(),
+                oauthStore = store,
+                tokenExchanger = tokenExchanger,
+                oauthKeyStore = pendingKeyStore,
+                apiClient = apiClient,
+                dispatchers = testDispatchers,
+                pendingRemoteResult = PendingRemoteResult(),
+            )
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // Trigger reauth before DataStore delivers its first emission.
+            vm.reauthRemote("my-dbx")
+            runCurrent()
+            coVerify(exactly = 0) { repository.withDaemonForOAuth<Any?>(any()) }
+
+            // Saved client ID arrives -> must route to SystemOAuth (not daemon OAuth).
+            pendingIds.emit(mapOf(OAuthProviders.Dropbox.id to "EXAMPLE_DBX_ID"))
+            advanceUntilIdle()
+
+            assertThat(vm.launchUrl.value).isEqualTo("https://www.dropbox.com/oauth2/authorize")
+            coVerify(exactly = 0) { repository.withDaemonForOAuth<Any?>(any()) }
+            collector.cancel()
+        }
+
+    @Test
+    fun `reauthRemote clears reauthInProgress on startup throw and aborts working config on cancel`() =
+        runTest(mainDispatcher.dispatcher) {
+            remotesFlow.value = listOf(Remote("fdroid-drive", "drive", needsReauth = true))
+            val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(DaemonOAuthOrchestrator.State.Cancelled)
+            val startSlot = slot<DaemonOAuthOrchestrator.StartRequest>()
+            val orchestrator: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) {
+                every { state } returns states
+            }
+            var attempt = 0
+            var blockThrewOnCancel = false
+            coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+                attempt++
+                if (attempt == 1) {
+                    throw RuntimeException("Stop running syncs before modifying remotes.")
+                }
+                try {
+                    firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+                } catch (e: Throwable) {
+                    blockThrewOnCancel = true
+                    throw e
+                }
+            }
+            val vm = createViewModel(fdroidBlankConfig())
+            vm.daemonOAuthOrchestratorFactory = { orchestrator }
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // Attempt 1 throws during daemon startup -> reauthInProgress must clear so retry works.
+            vm.reauthRemote("fdroid-drive")
+            advanceUntilIdle()
+            assertThat(vm.uiState.value.reauthInProgress).doesNotContain("fdroid-drive")
+
+            // Attempt 2 runs daemon reauth with isReauth=true and cancels -> must throw out of
+            // withDaemonForOAuth so RcloneEngineImpl discards the working config instead of persisting.
+            vm.reauthRemote("fdroid-drive")
+            advanceUntilIdle()
+            verify { orchestrator.start(capture(startSlot), any(), any()) }
+            assertThat(startSlot.captured.isReauth).isTrue()
+            assertThat(blockThrewOnCancel).isTrue()
+            assertThat(vm.uiState.value.reauthInProgress).doesNotContain("fdroid-drive")
+            collector.cancel()
+        }
 }

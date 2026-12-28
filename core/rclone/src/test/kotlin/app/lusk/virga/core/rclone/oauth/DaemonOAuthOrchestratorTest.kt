@@ -620,4 +620,56 @@ class DaemonOAuthOrchestratorTest {
         val line = "https://account.box.com/api/oauth2/authorize?response_type=code&state=abc"
         assertThat(orchestrator.extractAuthUrl(line)).isNull()
     }
+
+    // --------------------------------------------------------- reauth (config/update)
+
+    @Test
+    fun `reauth uses config update without type, answers config_refresh_token true, and preserves existing defaults`() =
+        runTest(testDispatcher) {
+            val updateRequests = CopyOnWriteArrayList<JsonObject>()
+            val responses = listOf(
+                question("*all-set,6,false", "scope", defaultStr = "drive.readonly"),
+                question("*oauth-confirm,teamdrive,,", "config_refresh_token", type = "bool", defaultStr = "false"),
+                question("*oauth-islocal,teamdrive,,", "config_is_local", type = "bool", defaultStr = "true"),
+                question("*oauth-authorize,teamdrive,,", "config_token", help = "Paste token"),
+                terminal(),
+            )
+            coEvery {
+                apiClient.call(any(), any(), any(), "config/update", any())
+            } answers {
+                updateRequests.add(arg(4))
+                responses[(updateRequests.size - 1).coerceAtMost(responses.lastIndex)]
+            }
+
+            val orchestrator = DaemonOAuthOrchestrator(apiClient, dispatchers)
+            orchestrator.start(
+                DaemonOAuthOrchestrator.StartRequest(
+                    name = "mygdrive",
+                    type = "drive",
+                    clientId = "EXAMPLE_CID",
+                    clientSecret = "EXAMPLE_KEY",
+                    forcePasteToken = true,
+                    isReauth = true,
+                ),
+                daemon,
+                this,
+            )
+            runCurrent()
+            assertThat(orchestrator.state.value).isInstanceOf(DaemonOAuthOrchestrator.State.AwaitingTokenPaste::class.java)
+            orchestrator.submitToken("""{"access_token":"EXAMPLE_NEW"}""")
+            advanceUntilIdle()
+
+            assertThat(orchestrator.state.value).isEqualTo(DaemonOAuthOrchestrator.State.Complete("mygdrive"))
+            coVerify(exactly = 0) { apiClient.call(any(), any(), any(), "config/create", any()) }
+            assertThat(updateRequests).hasSize(5)
+            // Initial call omits "type" and forwards optional credentials in parameters.
+            assertThat(updateRequests[0].containsKey("type")).isFalse()
+            assertThat(updateRequests[0]["parameters"]?.jsonObject?.get("client_id")?.jsonPrimitive?.contentOrNull)
+                .isEqualTo("EXAMPLE_CID")
+            // Existing option default is preserved and config_refresh_token is answered "true".
+            assertThat(updateRequests[1].optStr("result")).isEqualTo("drive.readonly")
+            assertThat(updateRequests[2].optStr("result")).isEqualTo("true")
+            assertThat(updateRequests[3].optStr("result")).isEqualTo("false")
+            assertThat(updateRequests[4].optStr("result")).isEqualTo("""{"access_token":"EXAMPLE_NEW"}""")
+        }
 }

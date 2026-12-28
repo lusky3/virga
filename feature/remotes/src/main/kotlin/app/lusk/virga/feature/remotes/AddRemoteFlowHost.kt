@@ -155,21 +155,15 @@ private fun buildAddCallbacks(
     onDismiss = onDismiss,
     onManualConfirm = { name, type, params ->
         viewModel.updateAddDraft { it.copy(error = null) }
-        viewModel.addRemote(name, type, params) { success, error ->
-            if (!success) viewModel.updateAddDraft { it.copy(error = error) }
-        }
+        viewModel.addRemote(name, type, params) { _, _ -> }
     },
     onCryptConfirm = { name, baseRemote, basePath, password, salt ->
         viewModel.updateAddDraft { it.copy(error = null) }
-        viewModel.createCrypt(name, baseRemote, basePath, password, salt) { success, error ->
-            if (!success) viewModel.updateAddDraft { it.copy(error = error) }
-        }
+        viewModel.createCrypt(name, baseRemote, basePath, password, salt) { _, _ -> }
     },
     onWrapperConfirm = { name, type, params ->
         viewModel.updateAddDraft { it.copy(error = null) }
-        viewModel.addRemote(name, type, params) { success, error ->
-            if (!success) viewModel.updateAddDraft { it.copy(error = error) }
-        }
+        viewModel.addRemote(name, type, params) { _, _ -> }
     },
     onOAuth = { provider, name -> viewModel.startOAuth(provider, name) },
     onDaemonOAuth = { type, name, clientId, clientSecret ->

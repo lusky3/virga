@@ -266,7 +266,7 @@ private fun AddRemoteWrapperStep(
     val wrapperOptions = remember(wrapperType, state.providersLoaded) {
         callbacks.allOptionsForBackend(wrapperType)
     }
-    val wrapperTypedValues = remember(draft.wrapperTypedValues) {
+    val wrapperTypedValues = remember(draft.wrapperTypedValues, updateDraft) {
         DraftMutableMap(draft.wrapperTypedValues) { transform ->
             updateDraft { it.copy(wrapperTypedValues = transform(it.wrapperTypedValues)) }
         }
@@ -362,7 +362,7 @@ private fun AddRemoteCredentialStep(
     val schemaOptions = remember(draft.type, state.providersLoaded) {
         callbacks.allOptionsForBackend(draft.type.trim())
     }
-    val typedValues = remember(draft.typedValues) {
+    val typedValues = remember(draft.typedValues, updateDraft) {
         DraftMutableMap(draft.typedValues) { transform ->
             updateDraft { it.copy(typedValues = transform(it.typedValues)) }
         }

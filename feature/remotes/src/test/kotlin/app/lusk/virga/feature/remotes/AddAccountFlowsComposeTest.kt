@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import app.lusk.virga.core.common.dispatchers.DispatcherProvider
 import app.lusk.virga.core.common.model.Remote
@@ -297,12 +298,19 @@ class AddAccountFlowsComposeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("SFTP").performClick()
         composeRule.waitForIdle()
+        assertThat(vm.uiState.value.addDraft.type).isEqualTo("sftp")
+
+        composeRule.onNodeWithText("host").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("host").performTextInput("files.example.org")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("pass").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("pass").performTextInput("EXAMPLE_CRED_ROTATE")
         composeRule.waitForIdle()
 
         assertThat(vm.uiState.value.addDraft.name).isEqualTo("my-sftp")
+        assertThat(vm.uiState.value.addDraft.typedValues).containsKey("host")
         assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
         assertThat(vm.uiState.value.addDraft.typedValues["pass"]).isEqualTo("EXAMPLE_CRED_ROTATE")
 
@@ -314,9 +322,9 @@ class AddAccountFlowsComposeTest {
         assertThat(vm.uiState.value.addDraft.name).isEqualTo("my-sftp")
         assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
         assertThat(vm.uiState.value.addDraft.typedValues["pass"]).isEqualTo("EXAMPLE_CRED_ROTATE")
-        composeRule.onNodeWithText("Create").assertIsDisplayed()
-        composeRule.onNodeWithText("my-sftp").assertIsDisplayed()
-        composeRule.onNodeWithText("files.example.org").assertIsDisplayed()
+        composeRule.onNodeWithText("Create").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("my-sftp").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("files.example.org").performScrollTo().assertIsDisplayed()
     }
 
     // --- Saved state must never receive any secret field -------------------------

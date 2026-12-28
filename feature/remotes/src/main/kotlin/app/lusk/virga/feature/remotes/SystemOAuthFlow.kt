@@ -42,7 +42,7 @@ internal class SystemOAuthFlow(
      * Called when a BYO-Google-with-secret flow is detected; hands off to the
      * daemon OAuth path instead of Custom Tabs. See [ByoGoogleDaemonCallback].
      */
-    private val onDaemonOAuth: ByoGoogleDaemonCallback = { _, _, _, _, _ -> },
+    private val onDaemonOAuth: ByoGoogleDaemonCallback = {},
     /** Called when a non-reauth OAuth flow successfully adds a new remote. */
     private val onAccountAdded: (remoteName: String, sessionId: Long) -> Unit = { _, _ -> },
     /** Unique owner tag so only the originating ViewModel claims its redirect result. */
@@ -92,7 +92,16 @@ internal class SystemOAuthFlow(
         // BYO-Google-with-secret: route to daemon flow so the app redirect scheme is not needed.
         val byoSecret = if (override != null) oauthKeyStore.clientSecret(provider.id) else null
         if (shouldUseDaemonForByoGoogle(provider.id, override, byoSecret)) {
-            onDaemonOAuth(provider.type, remoteName, override, byoSecret, isReauth)
+            onDaemonOAuth(
+                DaemonOAuthStartRequest(
+                    type = provider.type,
+                    name = remoteName,
+                    clientId = override,
+                    clientSecret = byoSecret,
+                    isReauth = isReauth,
+                    addSessionId = addSessionId,
+                ),
+            )
             return
         }
         // Resolve the redirect URI (recomputed for a BYO Google client) and reject the
@@ -296,14 +305,10 @@ internal class SystemOAuthFlow(
 
 /**
  * Callback invoked when a BYO-Google-with-secret flow must be handed off to the
- * rclone daemon path instead of Custom Tabs.
- *
- * Parameters: `(type, name, clientId, clientSecret, isReauth)`.
- * [isReauth] mirrors [SystemOAuthFlow.start]'s own flag so the daemon path can
- * treat the flow as a token-refresh rather than a new-remote creation.
+ * rclone daemon path instead of Custom Tabs, preserving the originating
+ * [DaemonOAuthStartRequest.addSessionId] and [DaemonOAuthStartRequest.isReauth].
  */
-internal typealias ByoGoogleDaemonCallback =
-    (type: String, name: String, clientId: String?, clientSecret: String?, isReauth: Boolean) -> Unit
+internal typealias ByoGoogleDaemonCallback = (DaemonOAuthStartRequest) -> Unit
 
 /**
  * True when the OAuth flow for a Google Drive provider should be routed through the
