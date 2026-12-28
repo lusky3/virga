@@ -37,6 +37,7 @@ import app.lusk.virga.core.common.model.SyncTask
 import app.lusk.virga.core.data.SyncTaskRepository
 import app.lusk.virga.core.designsystem.component.SettingsLinkRow
 import app.lusk.virga.core.designsystem.theme.VirgaTheme
+import app.lusk.virga.lock.AppLockGate
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -91,12 +92,15 @@ class TaskWidgetConfigActivity : AppCompatActivity() {
 
         setContent {
             VirgaTheme {
-                val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-                TaskWidgetConfigScreen(
-                    tasks = tasks,
-                    onTaskPicked = { taskId: Long -> bindTaskAndFinish(appWidgetId, taskId) },
-                    onDismiss = ::finish,
-                )
+                // Task names stay hidden until App Lock (if on) is unlocked.
+                AppLockGate(activity = this) {
+                    val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+                    TaskWidgetConfigScreen(
+                        tasks = tasks,
+                        onTaskPicked = { taskId: Long -> bindTaskAndFinish(appWidgetId, taskId) },
+                        onDismiss = ::finish,
+                    )
+                }
             }
         }
     }

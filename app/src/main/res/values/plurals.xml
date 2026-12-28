@@ -19,4 +19,12 @@
         <item quantity="one">%1$d file failed</item>
         <item quantity="other">%1$d files failed</item>
     </plurals>
+    <plurals name="share_rejected_count">
+        <item quantity="one">%1$d item was left out because it isn\'t a file from another app.</item>
+        <item quantity="other">%1$d items were left out because they aren\'t files from another app.</item>
+    </plurals>
+    <plurals name="share_all_rejected">
+        <item quantity="one">The shared item can\'t be uploaded because it isn\'t a file from another app.</item>
+        <item quantity="other">None of the %1$d shared items can be uploaded because they aren\'t files from another app.</item>
+    </plurals>
 </resources>

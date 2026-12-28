@@ -32,6 +32,7 @@ internal fun sanitizeSafName(rawName: String, fallback: String = "upload"): Stri
 
 /** Returns the display name for a content:// [Uri], or a fallback. */
 internal fun safDisplayName(context: Context, uri: Uri): String {
+    if (!isShareableUri(context, uri)) return "upload"
     val cols = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME)
     val cursor = context.contentResolver.query(uri, cols, null, null, null)
     return cursor?.use { c ->
@@ -48,6 +49,8 @@ internal fun safDisplayName(context: Context, uri: Uri): String {
  */
 @Throws(IOException::class, SecurityException::class)
 internal fun copyFromSafUri(context: Context, srcUri: Uri, destFile: File) {
+    // Re-checked where the file is opened, not only when the share arrives.
+    if (!isShareableUri(context, srcUri)) throw SecurityException("Address is not shareable")
     val input = context.contentResolver.openInputStream(srcUri)
         ?: throw IOException("Cannot open input stream for $srcUri")
     input.use { i -> destFile.outputStream().use { o -> i.copyTo(o) } }

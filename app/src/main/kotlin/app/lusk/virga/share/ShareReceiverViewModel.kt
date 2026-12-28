@@ -36,6 +36,10 @@ data class ShareReceiverUiState(
     val selectedRemote: Remote? = null,
     val destPath: String = "",
     val uploadStatus: UploadStatus = UploadStatus.Idle,
+    /** How many shared items were refused (not a file from another app). */
+    val rejectedCount: Int = 0,
+    /** True once the share arrived and not one item could be used (or none was attached). */
+    val nothingUsable: Boolean = false,
 )
 
 @HiltViewModel
@@ -49,8 +53,9 @@ class ShareReceiverViewModel @Inject constructor(
     // Resolved once off-main in setUris(); never re-derived from URIs in combine.
     private val _fileNames = MutableStateFlow<List<String>>(emptyList())
 
-    // Raw URIs kept separately for the upload path.
+    // Accepted URIs kept separately for the upload path; null until a share arrives.
     private val _uris = MutableStateFlow<List<Uri>>(emptyList())
+    private val _screened = MutableStateFlow<ScreenedUris?>(null)
 
     private val _selectedRemote = MutableStateFlow<Remote?>(null)
     private val _destPath = MutableStateFlow("")
@@ -61,14 +66,17 @@ class ShareReceiverViewModel @Inject constructor(
         remoteRepository.remotes,
         _selectedRemote,
         _destPath,
-        _uploadStatus,
-    ) { names, remotes, selected, dest, status ->
+        combine(_uploadStatus, _screened) { status, screened -> status to screened },
+    ) { names, remotes, selected, dest, statusAndScreened ->
+        val (status, screened) = statusAndScreened
         ShareReceiverUiState(
             fileNames = names,
             remotes = remotes,
             selectedRemote = selected ?: remotes.firstOrNull(),
             destPath = dest,
             uploadStatus = status,
+            rejectedCount = screened?.rejectedCount ?: 0,
+            nothingUsable = screened != null && screened.accepted.isEmpty(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShareReceiverUiState())
 
@@ -77,8 +85,14 @@ class ShareReceiverViewModel @Inject constructor(
      * them into [_fileNames] so the combine never runs ContentResolver queries.
      * Safe to call multiple times — subsequent calls replace the previous batch.
      */
-    fun setUris(uris: List<Uri>) {
+    /** True once a batch has been seeded; false for a fresh view model, even after process recreation. */
+    val isSeeded: Boolean get() = _screened.value != null
+
+    fun setUris(shared: List<Uri>) {
+        val screened = screenUris(shared, ownProviderAuthorities(context), context.packageName)
+        val uris = screened.accepted
         _uris.value = uris
+        _screened.value = screened
         viewModelScope.launch(dispatchers.io) {
             val names = uris.map { uri ->
                 sanitizeSafName(safDisplayName(context, uri))
