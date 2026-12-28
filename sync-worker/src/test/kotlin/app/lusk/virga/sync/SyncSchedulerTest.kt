@@ -591,6 +591,23 @@ class SyncSchedulerTest {
     }
 
     @Test
+    fun severalOverdueRuns_keepOnlyTheLatest() {
+        val task = calendarTask(id = 120, daysMask = 0x7F, hour = 2, minute = 0)
+        val (first, dueMs) = scheduleAtFixedClock(task)
+        // Two days later the phone is back; the next due time is another day on.
+        val day = 24L * 60 * 60 * 1000
+        scheduler.nowMs = { dueMs + 5 * 60_000 }
+        runBlocking { scheduler.schedule(task) }
+        val second = alive().first { it.id != first.id }
+        scheduler.nowMs = { dueMs + day + 5 * 60_000 }
+
+        runBlocking { scheduler.schedule(task) }
+
+        assertThat(workManager.getWorkInfoById(first.id).get()!!.state).isEqualTo(WorkInfo.State.CANCELLED)
+        assertThat(workManager.getWorkInfoById(second.id).get()!!.state).isEqualTo(WorkInfo.State.ENQUEUED)
+    }
+
+    @Test
     fun dueCalendarRunWaitingForWifi_survivesCancelRun() {
         val task = calendarTask(id = 111, daysMask = 0x7F, hour = 2, minute = 0)
         val (waiting, dueMs) = scheduleAtFixedClock(task)

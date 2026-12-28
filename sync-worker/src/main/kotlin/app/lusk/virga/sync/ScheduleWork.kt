@@ -59,13 +59,19 @@ internal fun WorkManager.cancelStaleOccurrences(
     keepRetrying: Boolean = true,
 ) {
     val keep = keepKey?.let(::occurrenceTag)
-    getWorkInfosByTag(calendarTag(taskId)).get()
+    val candidates = getWorkInfosByTag(calendarTag(taskId)).get()
         .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         .filter { !keepRetrying || it.runAttemptCount == 0 }
         .filter { keep == null || keep !in it.tags }
-        .filterNot { it.isDueWaitingWith(keepDueSignature, nowMs) }
-        .forEach { cancelWorkById(it.id) }
+    // Of several overdue occurrences (a phone offline for days) only the latest is kept:
+    // one catch-up backup covers them all, and the rest would just run back to back.
+    val waiting = candidates.filter { it.isDueWaitingWith(keepDueSignature, nowMs) }
+    val latest = waiting.maxByOrNull { it.dueMs() }
+    candidates.filter { it != latest }.forEach { cancelWorkById(it.id) }
 }
+
+private fun WorkInfo.dueMs(): Long =
+    occurrenceDueMs(tags.firstOrNull { it.startsWith(OCCURRENCE_PREFIX) }.orEmpty().removePrefix(OCCURRENCE_PREFIX)) ?: 0L
 
 /** True if this is an occurrence already due at [nowMs] whose settings signature is [signature]. */
 private fun WorkInfo.isDueWaitingWith(signature: String, nowMs: Long): Boolean {
