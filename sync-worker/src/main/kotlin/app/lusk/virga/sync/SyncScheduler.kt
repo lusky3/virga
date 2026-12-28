@@ -90,8 +90,9 @@ class SyncScheduler @Inject constructor(
      * KEEP for a sync that is already running (a double tap or "sync all" must not cancel
      * the transfer and record it as failed) and for automatic triggers, which must never
      * replace what the user asked for. A request that is still waiting is replaced only by
-     * a less strict one (confirming "sync anyway"); a same-or-stricter repeat keeps it, so
-     * a second tap never restarts a run that is about to start.
+     * a less strict one (confirming "sync anyway", or a user request over an automatic one
+     * held for quiet hours); a same-or-stricter repeat keeps it, so a second tap never
+     * restarts a run that is about to start.
      */
     private suspend fun existingPolicyFor(name: String, origin: SyncOrigin): ExistingWorkPolicy {
         if (origin == SyncOrigin.AUTOMATIC) return ExistingWorkPolicy.KEEP
@@ -100,11 +101,15 @@ class SyncScheduler @Inject constructor(
             workManager.getWorkInfosForUniqueWork(name).get().filter { !it.state.isFinished }
         }
         if (live.isEmpty()) return ExistingWorkPolicy.REPLACE
-        // Only an override is less strict than a waiting request, so only it may replace one.
-        // The check and the enqueue are not atomic; if the run starts in between, REPLACE
-        // would cancel it, so only replace work that is demonstrably still waiting.
-        val allWaiting = live.all { it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.BLOCKED }
-        return if (origin == SyncOrigin.OVERRIDE && allWaiting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        // Replaceable when it is less strict than what waits: an override replaces any waiting
+        // request, and a user request replaces a waiting automatic one (which may be held for
+        // quiet hours). The check and the enqueue are not atomic; if the run starts in
+        // between, REPLACE would cancel it, so only replace work that is still waiting.
+        val allWaiting = live.all {
+            it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.BLOCKED
+        }
+        val lessStrict = origin == SyncOrigin.OVERRIDE || live.all { TAG_AUTOMATIC_RUN in it.tags }
+        return if (allWaiting && lessStrict) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
     }
 
     private suspend fun quietHoursDelayMs(): Long {
@@ -308,6 +313,8 @@ class SyncScheduler @Inject constructor(
      */
     private suspend fun applyQuietHours(candidateMs: Long, zone: ZoneId): Long {
         val prefs = runCatching { preferencesRepository.preferences.first() }
+            // A cancelled caller must stop here, not carry on and enqueue work.
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             .getOrNull() ?: return candidateMs
         if (!prefs.quietHoursEnabled) return candidateMs
         return SyncSchedule.shiftPastBlackout(

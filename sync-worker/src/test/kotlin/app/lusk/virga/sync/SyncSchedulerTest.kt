@@ -506,6 +506,21 @@ class SyncSchedulerTest {
     }
 
     @Test
+    fun syncNow_requested_replacesAnAutomaticRunHeldForQuietHours() {
+        duringQuietHours()
+        val task = task(id = 224, intervalMinutes = null, wifiOnly = false)
+        val held = startNow(task, SyncOrigin.AUTOMATIC)
+        assertThat(held.initialDelayMillis).isGreaterThan(0L)
+
+        runBlocking { scheduler.syncNow(224, SyncOrigin.REQUESTED) }
+
+        val alive = workManager.getWorkInfosForUniqueWork("sync_task_224_now").get().filter { !it.state.isFinished }
+        assertThat(alive).hasSize(1)
+        assertThat(alive.single().initialDelayMillis).isEqualTo(0L)
+        assertThat(alive.single().tags).doesNotContain("automaticrun")
+    }
+
+    @Test
     fun syncNow_override_replacesTheRequestThatIsWaiting() {
         val task = task(id = 215, intervalMinutes = null, wifiOnly = true)
         val first = startNow(task, SyncOrigin.REQUESTED)
