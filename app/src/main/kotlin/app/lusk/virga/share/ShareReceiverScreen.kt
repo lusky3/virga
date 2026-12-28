@@ -60,7 +60,11 @@ fun ShareReceiverScreen(
             UploadStatus.Uploading -> UploadingContent(Modifier.padding(padding))
             is UploadStatus.Done -> DoneContent(state.uploadStatus, callbacks.onDismiss, Modifier.padding(padding))
             is UploadStatus.Error -> ErrorContent(state.uploadStatus.message, callbacks.onDismiss, Modifier.padding(padding))
-            UploadStatus.Idle -> IdleContent(state, callbacks, Modifier.padding(padding))
+            UploadStatus.Idle -> if (state.nothingUsable) {
+                NothingUsableContent(state.rejectedCount, callbacks.onDismiss, Modifier.padding(padding))
+            } else {
+                IdleContent(state, callbacks, Modifier.padding(padding))
+            }
         }
     }
 }
@@ -78,16 +82,27 @@ private fun DoneContent(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(1_500)
-        onDismiss()
+    // Close by itself only when everything went through; a failure stays up until dismissed.
+    if (status.failed == 0) {
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(1_500)
+            onDismiss()
+        }
     }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = pluralStringResource(R.plurals.share_upload_success, status.succeeded, status.succeeded),
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            if (status.succeeded > 0) {
+                Text(
+                    text = pluralStringResource(R.plurals.share_upload_success, status.succeeded, status.succeeded),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.share_upload_all_failed),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             if (status.failed > 0) {
                 Text(
                     text = pluralStringResource(R.plurals.share_upload_failure, status.failed, status.failed),
@@ -95,6 +110,32 @@ private fun DoneContent(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(top = VirgaSpacing.xs),
                 )
+                TextButton(onClick = onDismiss, modifier = Modifier.padding(top = VirgaSpacing.sm)) {
+                    Text(stringResource(R.string.share_no_remotes_dismiss))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NothingUsableContent(
+    rejectedCount: Int,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxSize().padding(VirgaSpacing.md), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = if (rejectedCount > 0) {
+                    pluralStringResource(R.plurals.share_all_rejected, rejectedCount, rejectedCount)
+                } else {
+                    stringResource(R.string.share_no_files)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onDismiss, modifier = Modifier.padding(top = VirgaSpacing.sm)) {
+                Text(stringResource(R.string.share_no_remotes_dismiss))
             }
         }
     }
@@ -137,6 +178,16 @@ private fun IdleContent(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        state.fileNames.forEach { name ->
+            Text(text = name, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+        }
+        if (state.rejectedCount > 0) {
+            Text(
+                text = pluralStringResource(R.plurals.share_rejected_count, state.rejectedCount, state.rejectedCount),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
 
         if (state.remotes.isEmpty()) {
             NoRemotesContent(onDismiss = callbacks.onDismiss)
@@ -158,7 +209,7 @@ private fun IdleContent(
 
             Button(
                 onClick = callbacks.onUpload,
-                enabled = state.selectedRemote != null,
+                enabled = state.selectedRemote != null && state.fileNames.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.share_upload_button))
