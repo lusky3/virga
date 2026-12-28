@@ -31,7 +31,7 @@ class ShareReceiverActivity : AppCompatActivity() {
         // Seed URIs before setContent so name resolution is dispatched to IO
         // exactly once and never runs as a composition side effect. An empty
         // share (plain text, say) is shown as an explanation, not closed silently.
-        if (savedInstanceState == null) viewModel.setUris(extractUris(intent))
+        if (!viewModel.isSeeded) viewModel.setUris(extractUris(intent))
 
         setContent {
             VirgaTheme {

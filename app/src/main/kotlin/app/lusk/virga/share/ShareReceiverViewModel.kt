@@ -85,6 +85,9 @@ class ShareReceiverViewModel @Inject constructor(
      * them into [_fileNames] so the combine never runs ContentResolver queries.
      * Safe to call multiple times — subsequent calls replace the previous batch.
      */
+    /** True once a batch has been seeded; false for a fresh view model, even after process recreation. */
+    val isSeeded: Boolean get() = _screened.value != null
+
     fun setUris(shared: List<Uri>) {
         val screened = screenUris(shared, ownProviderAuthorities(context), context.packageName)
         val uris = screened.accepted
