@@ -22,6 +22,9 @@ buildscript {
                 "com.squareup.wire:wire-runtime-jvm" -> useVersion("6.4.7")
                 "org.bitbucket.b_c:jose4j" -> useVersion("0.9.6")
                 "org.jdom:jdom2" -> useVersion("2.0.6.1")
+                "org.freemarker:freemarker" -> useVersion("2.3.35")
+                "com.google.guava:guava" ->
+                    useVersion(if (requested.version.orEmpty().endsWith("-android")) "33.7.2-android" else "33.7.2-jre")
                 "org.apache.commons:commons-lang3" -> useVersion("3.20.0")
                 "org.apache.httpcomponents:httpclient" -> useVersion("4.5.14")
             }
@@ -44,6 +47,8 @@ allprojects {
                 "com.squareup.wire:wire-runtime" -> useVersion("6.4.7")
                 "com.squareup.wire:wire-runtime-jvm" -> useVersion("6.4.7")
                 "org.freemarker:freemarker" -> useVersion("2.3.35")
+                "com.google.guava:guava" ->
+                    useVersion(if (requested.version.orEmpty().endsWith("-android")) "33.7.2-android" else "33.7.2-jre")
                 "org.apache.commons:commons-lang3" -> useVersion("3.20.0")
                 "org.apache.httpcomponents:httpclient" -> useVersion("4.5.14")
             }
