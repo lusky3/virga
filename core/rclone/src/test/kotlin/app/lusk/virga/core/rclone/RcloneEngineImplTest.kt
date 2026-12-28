@@ -698,10 +698,11 @@ class RcloneEngineImplTest {
             buildJsonObject { put("jobid", 12) }
         coEvery { apiClient.call(any(), any(), any(), "job/status", any()) } returns
             buildJsonObject { put("finished", true); put("success", false); put("error", "couldn't connect: auth failed") }
-        // fatalError=true: an auth/connection abort, not a tolerable file error.
+        // A fatal abort (fatalError=true) with errors but no work done: not a tolerable file error.
         coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {
             put("errors", 1)
             put("fatalError", true)
+            put("transfers", 2)
         }
 
         engine.startDaemon()
@@ -710,6 +711,77 @@ class RcloneEngineImplTest {
             val err = awaitError()
             assertThat(err).isInstanceOf(VirgaError::class.java)
             assertThat(err.message).contains("auth failed")
+        }
+    }
+
+    // Real rclone 1.74.2 answers for a copy that fails before touching any file: job/status
+    // success=false with an error text, core/stats errors=0, fatalError=false, transfers=0.
+    private suspend fun runCopyExpectingError(
+        jobError: String,
+        stats: kotlinx.serialization.json.JsonObject,
+    ): Throwable {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "sync/copy", any()) } returns
+            buildJsonObject { put("jobid", 21) }
+        coEvery { apiClient.call(any(), any(), any(), "job/status", any()) } returns
+            buildJsonObject { put("finished", true); put("success", false); put("error", jobError) }
+        coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns stats
+        engine.startDaemon()
+        var captured: Throwable? = null
+        engine.sync("local:/x", "dav:x", SyncOptions(SyncDirection.UPLOAD)).test {
+            captured = awaitError()
+        }
+        return captured!!
+    }
+
+    private fun zeroWorkStats(errors: Int = 0) = buildJsonObject {
+        put("errors", errors); put("fatalError", false); put("transfers", 0); put("checks", 0)
+    }
+
+    @Test fun `copy to an unreachable server throws a retryable network error`() = runTest(testDispatcher) {
+        val err = runCopyExpectingError("dial tcp 127.0.0.1:1: connect: connection refused", zeroWorkStats())
+        assertThat(err).isInstanceOf(VirgaError.Network::class.java)
+    }
+
+    @Test fun `copy answered with 401 throws instead of reporting success`() = runTest(testDispatcher) {
+        val err = runCopyExpectingError("401 Unauthorized", zeroWorkStats())
+        assertThat(err).isInstanceOf(VirgaError.Rclone::class.java)
+        assertThat(err.message).contains("401")
+    }
+
+    @Test fun `copy to a remote missing from the config throws`() = runTest(testDispatcher) {
+        val err = runCopyExpectingError("didn't find section in config file (\"gone\")", zeroWorkStats())
+        assertThat(err.message).contains("didn't find section")
+    }
+
+    @Test fun `copy with a missing source folder throws with a clear message`() = runTest(testDispatcher) {
+        val err = runCopyExpectingError("directory not found", zeroWorkStats(errors = 1))
+        assertThat(err.message).contains("directory not found")
+    }
+
+    @Test fun `copy with errors and checks but no transfers is partial success`() = runTest(testDispatcher) {
+        // Real rclone: one unreadable file, everything else already up to date ->
+        // errors=1, checks=1, transfers=0, fatalError=false.
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "sync/copy", any()) } returns
+            buildJsonObject { put("jobid", 22) }
+        coEvery { apiClient.call(any(), any(), any(), "job/status", any()) } returns buildJsonObject {
+            put("finished", true); put("success", false)
+            put("error", "failed to open source object: permission denied")
+        }
+        coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {
+            put("errors", 1); put("checks", 1); put("transfers", 0); put("fatalError", false)
+        }
+        engine.startDaemon()
+        engine.sync("local:/x", "gdrive:x", SyncOptions(SyncDirection.UPLOAD)).test {
+            val final = awaitItem()
+            assertThat(final.errors).isEqualTo(1)
+            assertThat(final.lastError).contains("permission denied")
+            awaitComplete()
         }
     }
 

@@ -409,11 +409,14 @@ open class SyncWorker @AssistedInject constructor(
                         .notify(SyncNotifications.resultId(taskId), notification)
                 }
             }
-            // Belt-and-suspenders: a successful sync proves the token is valid.
-            // Clear any lingering needsReauth flag so re-auth via an out-of-band
-            // token fix (e.g. rclone config on another machine) auto-recovers.
-            runCatching { remoteRepository.setNeedsReauth(task.remoteName, false) }
-                .onFailure { Log.w(TAG, "Failed to clear needsReauth for ${task.remoteName}", it) }
+            // Only an error-free run proves the token is valid, so only it clears the flag
+            // (auto-recovering after an out-of-band token fix). A partial success that
+            // carries a sign-in error sets the flag instead.
+            val partialAuthError = finalErrorCount > 0 && last?.lastError?.let(::isSignInError) == true
+            if (finalErrorCount == 0 || partialAuthError) {
+                runCatching { remoteRepository.setNeedsReauth(task.remoteName, partialAuthError) }
+                    .onFailure { Log.w(TAG, "Failed to update needsReauth for ${task.remoteName}", it) }
+            }
             Result.success()
         } else {
             val sourceIsLocal = !task.sourcePath.startsWith("content://") || staged.isStaged
@@ -819,3 +822,13 @@ internal fun stagingTimeoutWarning(readTimeouts: Int): String? =
     } else {
         null
     }
+
+/**
+ * Sign-in failure carried by a partial success. Narrower than [isAuthError]: a single
+ * unreadable local file or a per-file "access denied" is not a lapsed sign-in, so those
+ * markers must not flag the remote for re-authentication.
+ */
+internal fun isSignInError(err: String): Boolean {
+    val lower = err.lowercase()
+    return isAuthError(err) && "permission denied" !in lower && "access denied" !in lower && "accessdenied" !in lower
+}
