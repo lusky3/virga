@@ -8,14 +8,16 @@ import app.lusk.virga.core.common.model.SyncDirection
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import javax.inject.Inject
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Singleton
 
 /**
@@ -40,11 +42,30 @@ class LocalStaging @Inject constructor(
 
     enum class CopyOutcome { COPIED, ERROR, TIMEOUT }
 
+    /** A source file that did not make it into the stage, and why. [path] is relative to the picked folder. */
+    data class StageFailure(val path: String, val reason: String)
+
     private companion object {
-        /** Max wall-clock a single staged file read may take before it's abandoned.
-         *  Bounds a wedged read on a failing card so staging can't hang forever. */
-        const val PER_FILE_READ_TIMEOUT_MS = 30_000L
+        /** A staged file read is abandoned after this long WITHOUT progress (no byte read or
+         *  written). It is not a limit on the whole file, so a big file on slow but working
+         *  storage still copies. */
+        const val STALL_TIMEOUT_MS = 30_000L
+
+        /** After this many wedged reads the card is treated as failing and the remaining
+         *  files are not attempted (each wedged read holds a thread that may never return). */
+        const val MAX_WEDGED_READS = 3
+
+        const val COPY_BUFFER_BYTES = 64 * 1024
+        const val STAGE_ROOT = "saf-stage"
+        const val MAX_RECORDED_FAILURES = 100
     }
+
+    /** Stage dirs of runs in this process, so the startup sweep can never touch them. */
+    private val activeStages = ConcurrentHashMap.newKeySet<String>()
+
+    /** Copy coroutines are NOT children of the caller: a read that never returns can't be
+     *  cancelled, and as a child it would hold the whole run hostage. */
+    private val copyScope = CoroutineScope(SupervisorJob())
 
     data class StagedSource(
         val localPath: String,
@@ -73,7 +94,14 @@ class LocalStaging @Inject constructor(
          *  timeout (a strong "the card is failing" signal). Counted within [errors]-style
          *  accounting too: a timed-out file is NOT in the staged copy. */
         val readTimeouts: Int = 0,
-    )
+        /** Files that couldn't be staged (capped list, for the run's failed-file record). */
+        val stageFailures: List<StageFailure> = emptyList(),
+        /** Total files that couldn't be staged (the list above is capped). */
+        val stageErrorCount: Int = 0,
+    ) {
+        /** Every file failed and none was copied: nothing to upload. */
+        val nothingStaged: Boolean get() = stagedFileCount == 0 && stageErrorCount > 0
+    }
 
     /**
      * Prepare the local path rclone should operate on. [runId] suffixes the stage
@@ -87,7 +115,8 @@ class LocalStaging @Inject constructor(
                 return@withContext StagedSource(localPath = sourcePath, isStaged = false)
             }
             val hash = sourcePath.hashCode().toUInt().toString(16)
-            val stageDir = File(context.cacheDir, "saf-stage/$hash-$runId")
+            val stageDir = File(context.cacheDir, "$STAGE_ROOT/$hash-$runId")
+            activeStages.add(stageDir.absolutePath)
             stageDir.deleteRecursively()
             stageDir.mkdirs()
 
@@ -107,7 +136,7 @@ class LocalStaging @Inject constructor(
                     )
                 }
                 val tally = CopyTally()
-                copyTreeToLocal(tree, stageDir, tally)
+                copyTreeToLocal(tree, stageDir, tally, "")
                 return@withContext StagedSource(
                     localPath = stageDir.absolutePath,
                     isStaged = true,
@@ -117,6 +146,8 @@ class LocalStaging @Inject constructor(
                     stagedFileCount = tally.copied,
                     fullyStaged = tally.errors == 0,
                     readTimeouts = tally.timeouts,
+                    stageFailures = tally.failures,
+                    stageErrorCount = tally.errors,
                 )
             }
             // DOWNLOAD: leave stageDir empty; rclone fills it, writeBack copies out.
@@ -149,22 +180,54 @@ class LocalStaging @Inject constructor(
 
     /** Delete the staging cache dir. Errors are silently ignored. */
     suspend fun cleanup(staged: StagedSource): Unit = withContext(Dispatchers.IO) {
+        staged.cacheDir?.let { activeStages.remove(it.absolutePath) }
         runCatching { staged.cacheDir?.deleteRecursively() }
+    }
+
+    /** Delete every stage dir belonging to [runId]. Used when [prepare] was cancelled or
+     *  crashed before the caller got a [StagedSource] back to clean up. */
+    suspend fun cleanupRun(runId: Long): Unit = withContext(Dispatchers.IO) {
+        File(context.cacheDir, STAGE_ROOT).listFiles().orEmpty()
+            .filter { it.name.endsWith("-$runId") }
+            .forEach {
+                activeStages.remove(it.absolutePath)
+                runCatching { it.deleteRecursively() }
+            }
+    }
+
+    /**
+     * Remove stage dirs left by earlier processes (a killed or crashed run). Leaves alone
+     * any dir a run in this process has registered, and anything modified at or after
+     * [processStartMs], so a run that starts while this sweep is running is never touched.
+     * Returns how many dirs were removed.
+     */
+    suspend fun sweepStale(processStartMs: Long): Int = withContext(Dispatchers.IO) {
+        File(context.cacheDir, STAGE_ROOT).listFiles().orEmpty()
+            .filter { it.absolutePath !in activeStages && it.lastModified() < processStartMs }
+            .count { runCatching { it.deleteRecursively() }.getOrDefault(false) }
     }
 
     // --- private helpers ---
 
     /** Running totals for a staging copy: files written vs. files that failed/skipped. */
     internal class CopyTally(var copied: Int = 0, var errors: Int = 0, var timeouts: Int = 0) {
+        val failures = mutableListOf<StageFailure>()
+
         /** Fold one file's [CopyOutcome] into the totals. A timeout counts as BOTH a
          *  timeout (the failing-card signal) and an error (the file isn't in the stage,
-         *  so a mirror must not delete its remote counterpart). */
-        fun record(outcome: CopyOutcome) {
+         *  so a mirror must not delete its remote counterpart). [path] names the file in
+         *  the failed-file list. */
+        fun record(outcome: CopyOutcome, path: String = "") {
             when (outcome) {
                 CopyOutcome.COPIED -> copied++
-                CopyOutcome.TIMEOUT -> { timeouts++; errors++ }
-                CopyOutcome.ERROR -> errors++
+                CopyOutcome.TIMEOUT -> { timeouts++; fail(path, "read stalled, file skipped") }
+                CopyOutcome.ERROR -> fail(path, "couldn't be read, file skipped")
             }
+        }
+
+        fun fail(path: String, reason: String) {
+            errors++
+            if (failures.size < MAX_RECORDED_FAILURES) failures.add(StageFailure(path, reason))
         }
     }
 
@@ -174,88 +237,106 @@ class LocalStaging @Inject constructor(
      * is counted as an error rather than silently dropped, so the caller can refuse to
      * run a delete-enabled mirror against an incomplete stage.
      */
-    private suspend fun copyTreeToLocal(dir: DocumentFile, dest: File, tally: CopyTally) {
+    private suspend fun copyTreeToLocal(dir: DocumentFile, dest: File, tally: CopyTally, rel: String) {
         for (child in dir.listFiles()) {
+            val path = rel + (child.name ?: "?")
             val target = safeChild(dest, child.name)
             if (target == null) {
                 // A name we can't safely stage still corresponds to a real source file;
                 // count it so a mirror upload doesn't delete its remote counterpart.
-                tally.errors++
+                tally.fail(path, "unsafe file name, file skipped")
                 continue
             }
             if (child.isDirectory) {
                 target.mkdirs()
-                copyTreeToLocal(child, target, tally)
+                copyTreeToLocal(child, target, tally, "$path/")
+            } else if (tally.timeouts >= MAX_WEDGED_READS) {
+                tally.fail(path, "not attempted: the source storage stopped responding")
             } else {
-                tally.record(copyDocumentToFileTimed(child.uri, target))
+                tally.record(copyDocumentToFileTimed(child.uri, target), path)
             }
         }
     }
 
-    /**
-     * Resolve [name] as a direct child of [dest], rejecting provider-supplied
-     * names that could escape the staging dir — null/empty, path separators,
-     * '.'/'..', or any name whose canonical path lands outside [dest]. A
-     * malicious or buggy DocumentsProvider can return arbitrary display names,
-     * so this is the boundary that keeps staged copies app-private.
-     */
-    private fun safeChild(dest: File, name: String?): File? {
-        if (name.isNullOrEmpty() || name == "." || name == ".." ||
-            name.contains('/') || name.contains('\\')
-        ) {
-            return null
-        }
-        val child = File(dest, name)
-        val destPrefix = dest.canonicalPath + File.separator
-        return if (child.canonicalPath.startsWith(destPrefix)) child else null
-    }
-
-    /** Copies one SAF document to [dest] with a per-file read timeout. On timeout the
-     *  stream is closed from this (outer) coroutine to unblock a wedged read where the
-     *  provider honors close(); returns [CopyOutcome.TIMEOUT]. Open/IO failures →
-     *  [CopyOutcome.ERROR]; success → [CopyOutcome.COPIED]. */
+    /** Copies one SAF document to [dest]; the read is abandoned after [STALL_TIMEOUT_MS]
+     *  without progress. Open/IO failures give [CopyOutcome.ERROR]. */
     private suspend fun copyDocumentToFileTimed(uri: Uri, dest: File): CopyOutcome {
         val stream = try {
             context.contentResolver.openInputStream(uri) ?: return CopyOutcome.ERROR
         } catch (_: Exception) {
             return CopyOutcome.ERROR
         }
-        return copyStreamTimed(stream, dest, PER_FILE_READ_TIMEOUT_MS)
+        return copyStreamTimed(stream, dest, STALL_TIMEOUT_MS)
     }
 
-    /** Shared copy-with-deadline logic. Runs the blocking copy on [dispatchers.io]; the
-     *  child captures its own IO failure as ERROR (so a mid-copy error never escapes this
-     *  scope and aborts the whole stage); on timeout, closes the stream from this (outer)
-     *  coroutine to break a wedged read. A TIMEOUT/ERROR leaves a partial/truncated file in
-     *  the staging dir, so it is deleted — otherwise an additive (copy) upload could ship a
-     *  corrupt file to the cloud (mirror/bisync already block on fullyStaged; additive
-     *  copies do not). */
-    private suspend fun copyStreamTimed(stream: InputStream, dest: File, timeoutMs: Long): CopyOutcome =
-        coroutineScope {
-            var copied = false
-            val copy = launch(dispatchers.io) {
-                try {
-                    stream.use { input -> dest.outputStream().use { output -> input.copyTo(output) } }
-                    copied = true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: IOException) {
-                    copied = false
+    /**
+     * Copy [stream] to [dest]. [stallMs] bounds the time WITHOUT progress, not the whole
+     * copy. The blocking copy runs in [copyScope], detached from the caller: when a read
+     * stalls we return TIMEOUT right away even if the read ignores close() and never comes
+     * back (the thread is abandoned; it stops and deletes its partial file if it ever
+     * wakes). A TIMEOUT/ERROR never leaves a partial file in the stage, otherwise an
+     * additive upload could ship a truncated file.
+     */
+    private suspend fun copyStreamTimed(stream: InputStream, dest: File, stallMs: Long): CopyOutcome {
+        val progress = StagedCopy(stream, dest)
+        val copy = copyScope.launch(dispatchers.io) { progress.run() }
+        val poll = minOf(250L, maxOf(10L, stallMs / 4))
+        try {
+            while (copy.isActive) {
+                delay(poll)
+                if (copy.isActive && progress.idleMs() > stallMs) {
+                    abandon(progress)
+                    return CopyOutcome.TIMEOUT
                 }
             }
-            val finished = withTimeoutOrNull(timeoutMs) { copy.join() }
-            val outcome = when {
-                finished == null -> {
-                    runCatching { stream.close() } // unblock the wedged read where honored
-                    copy.cancel()
-                    CopyOutcome.TIMEOUT
-                }
-                copied -> CopyOutcome.COPIED
-                else -> CopyOutcome.ERROR
-            }
-            if (outcome != CopyOutcome.COPIED) runCatching { dest.delete() }
-            outcome
+        } catch (e: CancellationException) {
+            abandon(progress)
+            throw e
         }
+        if (progress.copied) return CopyOutcome.COPIED
+        runCatching { dest.delete() }
+        return CopyOutcome.ERROR
+    }
+
+    /** State shared between the copy thread and the watcher, plus the copy loop itself. */
+    private class StagedCopy(val stream: InputStream, val dest: File) {
+        @Volatile var lastProgressNs: Long = System.nanoTime()
+        @Volatile var abandoned = false
+        @Volatile var copied = false
+        fun tick() { lastProgressNs = System.nanoTime() }
+        fun idleMs(): Long = (System.nanoTime() - lastProgressNs) / 1_000_000L
+
+        fun run() {
+            try {
+                stream.use { input ->
+                    dest.outputStream().use { output ->
+                        val buf = ByteArray(COPY_BUFFER_BYTES)
+                        while (!abandoned) {
+                            val n = input.read(buf)
+                            if (n < 0) {
+                                copied = !abandoned
+                                break
+                            }
+                            output.write(buf, 0, n)
+                            tick()
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                copied = false
+            }
+            // Woke up after being abandoned: the file is no longer wanted.
+            if (abandoned) runCatching { dest.delete() }
+        }
+    }
+
+    /** Give up on a wedged read: close its stream (on another thread, as close may block
+     *  too) and delete the partial file. */
+    private fun abandon(progress: StagedCopy) {
+        progress.abandoned = true
+        copyScope.launch(dispatchers.io) { runCatching { progress.stream.close() } }
+        runCatching { progress.dest.delete() }
+    }
 
     /** Test-only entry point: run the timeout/close logic against a supplied stream. */
     internal suspend fun copyDocumentToFileTimedForTest(
@@ -289,4 +370,22 @@ class LocalStaging @Inject constructor(
             }
         }
     }
+}
+
+/**
+ * Resolve [name] as a direct child of [dest], rejecting provider-supplied
+ * names that could escape the staging dir — null/empty, path separators,
+ * '.'/'..', or any name whose canonical path lands outside [dest]. A
+ * malicious or buggy DocumentsProvider can return arbitrary display names,
+ * so this is the boundary that keeps staged copies app-private.
+ */
+internal fun safeChild(dest: File, name: String?): File? {
+    if (name.isNullOrEmpty() || name == "." || name == ".." ||
+        name.contains('/') || name.contains('\\')
+    ) {
+        return null
+    }
+    val child = File(dest, name)
+    val destPrefix = dest.canonicalPath + File.separator
+    return if (child.canonicalPath.startsWith(destPrefix)) child else null
 }

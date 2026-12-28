@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.os.Build
-import android.os.Environment
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.getSystemService
@@ -153,36 +152,11 @@ open class SyncWorker @AssistedInject constructor(
         var lastNotifiedPct = -1
         var failure: Throwable? = null
 
-        // Sample-read preflight (Phase 3): before staging a SAF upload/bisync, probe a
-        // few files under a tight timeout. A timeout/unreadable result is a strong "the
-        // card is failing" signal, so abort BEFORE the expensive staging copy + daemon
-        // lease rather than starting a doomed, minutes-long run. Setting [failure] here
-        // makes staging skip and the run fall through to the failure epilogue, where it
-        // is RECORDED (not swallowed). content:// + UPLOAD/BISYNC only; other sources
-        // and downloads pass straight through (probe() short-circuits to OK).
-        if (task.sourcePath.startsWith("content://") &&
-            (task.direction == SyncDirection.UPLOAD || task.direction == SyncDirection.BISYNC)
-        ) {
-            val health = sourceHealthCheck.probe(task.sourcePath)
-            preflightFailureMessage(health)?.let { warning ->
-                log.line(warning)
-                if (health != SourceHealthCheck.HealthResult.OK) {
-                    failure = VirgaError.Storage(warning)
-                }
-            }
-        }
-
-        // Only stage when the preflight passed: a failed probe must not trigger the
-        // doomed staging copy. A non-staged default keeps `staged` non-null so the
-        // finally's cleanup() (a no-op for cacheDir == null) and the downstream
-        // isStaged guards stay safe.
-        val staged = if (failure == null) {
-            staging.prepare(task.sourcePath, task.direction, runId)
-        } else {
-            LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
-        }
-        val effectiveTask = if (staged.isStaged) task.copy(sourcePath = staged.localPath) else task
-        stagingTimeoutWarning(staged.readTimeouts)?.let { log.line(it) }
+        // Staging happens inside the try below so a cancel or crash during the copy still
+        // records the run and removes the temporary files. Until prepare() returns, the
+        // source passes through unchanged.
+        var staged = LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
+        var effectiveTask = task
         // Captured inside the daemon lease (after the sync flow) when errorCount > 0.
         // Capped at FAILED_FILES_CAP entries (100) to bound storage. Stored as
         // newline-joined "path\terror" lines for persistence in SyncRunEntity.failedFiles.
@@ -212,6 +186,32 @@ open class SyncWorker @AssistedInject constructor(
         val allowDeletes = task.deleteExtraneous && !allowMove
 
         try {
+        // Sample-read preflight (Phase 3): before staging a SAF upload/bisync, probe a
+        // few files under a tight timeout. A timeout/unreadable result is a strong "the
+        // card is failing" signal, so abort BEFORE the expensive staging copy + daemon
+        // lease rather than starting a doomed, minutes-long run. Setting [failure] here
+        // makes staging skip and the run fall through to the failure epilogue, where it
+        // is RECORDED (not swallowed). content:// + UPLOAD/BISYNC only; other sources
+        // and downloads pass straight through (probe() short-circuits to OK).
+        if (task.sourcePath.startsWith("content://") &&
+            (task.direction == SyncDirection.UPLOAD || task.direction == SyncDirection.BISYNC)
+        ) {
+            val health = sourceHealthCheck.probe(task.sourcePath)
+            preflightFailureMessage(health)?.let { warning ->
+                log.line(warning)
+                if (health != SourceHealthCheck.HealthResult.OK) {
+                    failure = VirgaError.Storage(warning)
+                }
+            }
+        }
+
+          // Only stage when the preflight passed: a failed probe must not trigger the
+          // doomed staging copy.
+          if (failure == null) {
+            staged = staging.prepare(task.sourcePath, task.direction, runId)
+            if (staged.isStaged) effectiveTask = task.copy(sourcePath = staged.localPath)
+            stagingTimeoutWarning(staged.readTimeouts)?.let { log.line(it) }
+          }
           // Skip the whole sync body when the preflight already failed: the failure
           // is recorded by the epilogue below. Guarding here (rather than staging the
           // copy + leasing the daemon for a doomed run) is the point of the preflight.
@@ -229,6 +229,10 @@ open class SyncWorker @AssistedInject constructor(
                 failure = VirgaError.Storage(
                     "Can't read the selected folder — re-select it for this task (its access permission was lost).",
                 )
+            } else if (stagedUploadLike && staged.nothingStaged) {
+                failure = VirgaError.Storage(
+                    "Couldn't read any file in the selected folder. Check the folder's access and that the card or drive works, then try again.",
+                )
             } else if (stagedUploadLike && !staged.fullyStaged && (allowDeletes || task.direction == SyncDirection.BISYNC)) {
                 // Some source files couldn't be staged. Running a delete-enabled mirror
                 // (or bisync) against the incomplete copy would delete their counterparts
@@ -242,11 +246,21 @@ open class SyncWorker @AssistedInject constructor(
                 // all-files access). Fail with a clear message instead of an opaque
                 // rclone error. listRemotes() reuses the same daemon the sync starts.
                 val remoteType = engine.listRemotes().firstOrNull { it.name == task.remoteName }?.type
-                if (remoteType == "local" && !Environment.isExternalStorageManager()) {
+                val realPathSource = !task.sourcePath.startsWith("content://")
+                val destructive = (allowDeletes && task.direction != SyncDirection.BISYNC) || allowMove
+                if (remoteType == "local" && !allFilesAccessGranted()) {
                     failure = VirgaError.Rclone(
                         message = "Local-disk remotes need all-files access, which isn't granted on this build. Use a cloud remote.",
                     )
-                } else {
+                } else if (destructive && realPathSource && !allFilesAccessGranted()) {
+                    failure = VirgaError.Storage(NO_ALL_FILES_ACCESS_MESSAGE)
+                } else if (allowDeletes && task.direction != SyncDirection.BISYNC &&
+                    !(staged.isStaged && task.direction == SyncDirection.DOWNLOAD)
+                ) {
+                    failure = mirrorProblem(task, effectiveTask.sourcePath)
+                        ?.let { VirgaError.Storage(it) }
+                }
+                if (failure == null) {
                 // B7: pre-sync conflict detection for one-way tasks (DETECTION-ONLY).
                 // Runs a check before the actual sync and records advisory conflicts so
                 // the user sees them in ConflictsScreen. Does NOT change the sync outcome.
@@ -258,7 +272,14 @@ open class SyncWorker @AssistedInject constructor(
                 // RUNNING here, so it doesn't count itself.
                 val resync = task.direction == SyncDirection.BISYNC &&
                     !historyRepository.hasSucceeded(taskId)
-                executor.run(effectiveTask, metered, allowDeletes, allowMove, resync = resync)
+                // A mirror always runs with a deletion limit (default 100) so a bad run can
+                // only remove so many files before rclone stops it.
+                val runTask = if (allowDeletes && task.direction != SyncDirection.BISYNC) {
+                    effectiveTask.copy(maxDelete = effectiveMaxDelete(task))
+                } else {
+                    effectiveTask
+                }
+                executor.run(runTask, metered, allowDeletes, allowMove, resync = resync)
                     .catch { failure = it }
                     .collect { progress ->
                         // Record EVERY emit + publish to the UI: the terminal emit carries
@@ -294,6 +315,7 @@ open class SyncWorker @AssistedInject constructor(
                 failedFiles = captureFailedFiles(statsGroup, log)
             }
             failedFiles = mergeStalledFile(failedFiles, last?.stalledFile)
+            failedFiles = mergeStagingFailures(failedFiles, staged.stageFailures)
 
             // For staged downloads, copy rclone's output back into the SAF tree
             // BEFORE the finally runs staging.cleanup() (which recursively deletes
@@ -329,6 +351,8 @@ open class SyncWorker @AssistedInject constructor(
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 if (leased) runCatching { engine.releaseDaemon() }
                 runCatching { staging.cleanup(staged) }
+                // A cancel inside prepare() never assigned [staged]; sweep this run's dirs too.
+                runCatching { staging.cleanupRun(runId) }
             }
         }
 
@@ -347,7 +371,9 @@ open class SyncWorker @AssistedInject constructor(
             // RC stats give an error COUNT, not a per-file list, so the summary is
             // count-based; the per-file list is captured above (failedFiles) from
             // core/transferred. The mirror/bisync paths still fail hard (handled upstream).
-            val finalErrorCount = last?.errors ?: 0
+            // Files that couldn't be staged never reached rclone, so count them here.
+            val reported = withExtraErrors(last, staged.stageErrorCount)
+            val finalErrorCount = reported?.errors ?: 0
             if (finalErrorCount > 0) {
                 log.line(
                     "Completed with errors: ${last?.transferredFiles ?: 0} transferred, " +
@@ -356,7 +382,7 @@ open class SyncWorker @AssistedInject constructor(
             } else {
                 log.line("Completed: ${last?.transferredFiles ?: 0} file(s) transferred")
             }
-            finishSucceeded(runId, last, log.path.takeIf { log.flush() }, task.direction, runStartMs, failedFiles, task.remoteName, metered)
+            finishSucceeded(runId, reported, log.path.takeIf { log.flush() }, task.direction, runStartMs, failedFiles, task.remoteName, metered)
             // After a bisync, scan the destination for rclone conflict files
             // and queue them for user resolution. detectFor → engine.listDir needs
             // a daemon; the worker's own lease was already released in the finally
@@ -423,6 +449,7 @@ open class SyncWorker @AssistedInject constructor(
             val sourceIsLocal = !task.sourcePath.startsWith("content://") || staged.isStaged
             val msg = (failure as? VirgaError.Stall)
                 ?.let { stallUserMessage(it, task.direction, sourceIsLocal) }
+                ?: maxDeleteMessageOrNull(failure, task, allowDeletes)
                 ?: failure.message ?: "Sync failed"
             log.line("Failed: $msg")
             finishFailed(runId, last, msg, log.path.takeIf { log.flush() }, task.direction, runStartMs, task.remoteName, metered)
@@ -699,6 +726,13 @@ open class SyncWorker @AssistedInject constructor(
         return usedBytes >= prefs.meteredCapMb * 1024 * 1024
     }
 
+    /** Whether all-files access is held (test seam; always false before Android 11). */
+    internal open fun allFilesAccessGranted(): Boolean = hasAllFilesAccess()
+
+    /** Pre-mirror check of the source (test seam). Null when it is safe to go on. */
+    internal open suspend fun mirrorProblem(task: SyncTask, localPath: String): String? =
+        mirrorSourceProblem(engine, task, localPath)
+
     /**
      * True if a sibling unique-work name for [taskId] is RUNNING in a worker other
      * than this one. Guards against the scheduled and manual ("_now") runs of the
@@ -734,6 +768,39 @@ open class SyncWorker @AssistedInject constructor(
         internal const val FAILED_FILES_CAP = 100
     }
 }
+
+/** [progress] with [extra] errors added (a snapshot is made up when there is none). */
+internal fun withExtraErrors(progress: SyncProgress?, extra: Int): SyncProgress? = when {
+    extra <= 0 -> progress
+    progress != null -> progress.copy(errors = progress.errors + extra)
+    else -> SyncProgress(
+        bytesTransferred = 0, totalBytes = 0, speedBytesPerSec = 0.0, transferredFiles = 0,
+        totalFiles = 0, etaSeconds = null, errors = extra,
+    )
+}
+
+/** Appends files that couldn't be staged to the `path\terror` failed-file record, capped
+ *  at [SyncWorker.FAILED_FILES_CAP] rows overall. */
+internal fun mergeStagingFailures(failedFiles: String, failures: List<LocalStaging.StageFailure>): String {
+    var out = failedFiles
+    for (f in failures) {
+        if (out.lines().count { it.isNotBlank() } >= SyncWorker.FAILED_FILES_CAP) break
+        val path = f.path.sanitiseRow()
+        if (out.lineSequence().any { it.substringBefore('\t') == path }) continue
+        val row = "$path\t${f.reason.sanitiseRow()}"
+        out = if (out.isBlank()) row else "$out\n$row"
+    }
+    return out
+}
+
+/** The friendly "deletion limit reached" text when [failure] is rclone's max-delete stop
+ *  of a mirror, else null. */
+private fun maxDeleteMessageOrNull(failure: Throwable, task: SyncTask, mirrored: Boolean): String? =
+    if (mirrored && task.direction != SyncDirection.BISYNC && isMaxDeleteStop(failure.message)) {
+        maxDeleteStopMessage(effectiveMaxDelete(task))
+    } else {
+        null
+    }
 
 /** Collapses tab/newline to spaces so a value can't break the "path\terror"-per-line
  *  encoding of [SyncRunEntity.failedFiles]. */
