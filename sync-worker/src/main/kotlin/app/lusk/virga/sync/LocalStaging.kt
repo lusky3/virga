@@ -283,7 +283,7 @@ class LocalStaging @Inject constructor(
         val poll = minOf(250L, maxOf(10L, stallMs / 4))
         try {
             while (copy.isActive) {
-                delay(poll)
+                kotlinx.coroutines.withTimeoutOrNull(poll) { copy.join() }
                 if (copy.isActive && progress.idleMs() > stallMs) {
                     abandon(progress)
                     return CopyOutcome.TIMEOUT

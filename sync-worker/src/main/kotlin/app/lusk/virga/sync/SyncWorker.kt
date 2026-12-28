@@ -257,8 +257,11 @@ open class SyncWorker @AssistedInject constructor(
                 } else if (allowDeletes && task.direction != SyncDirection.BISYNC &&
                     !(staged.isStaged && task.direction == SyncDirection.DOWNLOAD)
                 ) {
-                    failure = mirrorProblem(task, effectiveTask.sourcePath)
-                        ?.let { VirgaError.Storage(it) }
+                    failure = try {
+                        mirrorProblem(task, effectiveTask.sourcePath)?.let { VirgaError.Storage(it) }
+                    } catch (e: VirgaError) {
+                        e // network/auth errors keep their type so retry and re-auth still apply
+                    }
                 }
                 if (failure == null) {
                 // B7: pre-sync conflict detection for one-way tasks (DETECTION-ONLY).
@@ -452,7 +455,7 @@ open class SyncWorker @AssistedInject constructor(
                 ?: maxDeleteMessageOrNull(failure, task, allowDeletes)
                 ?: failure.message ?: "Sync failed"
             log.line("Failed: $msg")
-            finishFailed(runId, last, msg, log.path.takeIf { log.flush() }, task.direction, runStartMs, task.remoteName, metered)
+            finishFailed(runId, last, msg, log.path.takeIf { log.flush() }, task.direction, runStartMs, task.remoteName, metered, failedFiles, staged.stageErrorCount)
             runCatching {
                 NotificationManagerCompat.from(applicationContext)
                     .notify(SyncNotifications.resultId(taskId), notifications.error(task.name, msg, taskId))
@@ -604,14 +607,17 @@ open class SyncWorker @AssistedInject constructor(
         runStartMs: Long,
         remoteName: String = "",
         metered: Boolean = false,
+        failedFiles: String = "",
+        stageErrors: Int = 0,
     ) {
         historyRepository.finishRun(
             runId = runId,
             status = SyncStatus.FAILED,
             filesTransferred = progress?.transferredFiles ?: 0,
             bytesTransferred = progress?.bytesTransferred ?: 0L,
-            errorCount = (progress?.errors ?: 0) + 1,
+            errorCount = (progress?.errors ?: 0) + 1 + stageErrors,
             errorMessage = message,
+            failedFiles = failedFiles,
             logPath = logPath,
             remoteName = remoteName,
             direction = direction.name,
@@ -858,6 +864,8 @@ internal fun retryDecisionFor(failure: Throwable, attempt: Int, task: SyncTask):
  *  are retryable. */
 private fun isRetryableFailure(failure: Throwable, task: SyncTask): Boolean {
     if (failure is VirgaError.Stall) return false
+    // A deletion-limit stop must not be retried: the next attempt would delete another batch.
+    if (isMaxDeleteStop(failure.message)) return false
     if (failure is VirgaError.Auth || isAuthError(failure.message ?: "")) return false
     return failure is VirgaError.Network || (task.retryOnRclone && failure is VirgaError.Rclone)
 }

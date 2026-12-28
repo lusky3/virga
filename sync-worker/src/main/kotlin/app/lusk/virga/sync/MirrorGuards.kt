@@ -2,6 +2,7 @@ package app.lusk.virga.sync
 
 import android.os.Build
 import android.os.Environment
+import app.lusk.virga.core.common.error.VirgaError
 import app.lusk.virga.core.common.model.SyncDirection
 import app.lusk.virga.core.common.model.SyncTask
 import app.lusk.virga.core.rclone.RcloneEngine
@@ -77,6 +78,10 @@ private suspend fun cloudSourceProblem(engine: RcloneEngine, task: SyncTask): St
     val entries = try {
         engine.listDir(remote = "${task.remoteName}:", path = task.remotePath.removePrefix("/"))
     } catch (e: CancellationException) {
+        throw e
+    } catch (e: VirgaError.Network) {
+        throw e
+    } catch (e: VirgaError.Auth) {
         throw e
     } catch (_: Exception) {
         return "Couldn't read the cloud folder, so the mirror was stopped before deleting anything " +
