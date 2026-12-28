@@ -35,6 +35,8 @@ import app.lusk.virga.core.rclone.PickerEntry
 import app.lusk.virga.core.rclone.SetupKind
 import app.lusk.virga.core.rclone.oauth.OAuthProviders
 
+private const val TYPE_CRYPT = "crypt"
+
 /**
  * Bottom sheet for adding or editing a cloud account.
  *
@@ -98,7 +100,6 @@ private fun AddRemoteContent(
     val updateDraft = callbacks.onUpdateDraft ?: {}
     val nameValid = draft.name.isBlank() || isValidRemoteName(draft.name)
     val nameUsable = draft.name.isNotBlank() && nameValid
-    val providersLoading = state.providersLoaded == null
 
     Column(
         modifier = Modifier
@@ -118,25 +119,36 @@ private fun AddRemoteContent(
             nameValid = nameValid,
             onNameChange = { v -> updateDraft { it.copy(name = v) } },
         )
-        when {
-            draft.step == AddStep.Picker && providersLoading -> {
-                Box(Modifier.fillMaxWidth().padding(VirgaSpacing.xl), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+        AddRemoteStepContent(state = state, nameUsable = nameUsable, callbacks = callbacks)
+    }
+}
+
+@Composable
+private fun AddRemoteStepContent(
+    state: AddRemoteDialogState,
+    nameUsable: Boolean,
+    callbacks: AddRemoteDialogCallbacks,
+) {
+    val draft = state.draft
+    val pickerLoading = state.providersLoaded == null || !state.customClientIdsLoaded
+    when {
+        draft.step == AddStep.Picker && pickerLoading -> {
+            Box(Modifier.fillMaxWidth().padding(VirgaSpacing.xl), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
             }
-            draft.step == AddStep.Picker && state.pickerEntries != null -> {
-                AddRemotePickerStep(state = state, nameUsable = nameUsable, callbacks = callbacks)
-            }
-            draft.step is AddStep.WrapperPlaceholder -> {
-                AddRemoteWrapperStep(
-                    wrapperType = draft.step.type,
-                    state = state,
-                    nameUsable = nameUsable,
-                    callbacks = callbacks,
-                )
-            }
-            else -> AddRemoteCredentialStep(state = state, nameUsable = nameUsable, callbacks = callbacks)
         }
+        draft.step == AddStep.Picker && state.pickerEntries != null -> {
+            AddRemotePickerStep(state = state, nameUsable = nameUsable, callbacks = callbacks)
+        }
+        draft.step is AddStep.WrapperPlaceholder -> {
+            AddRemoteWrapperStep(
+                wrapperType = draft.step.type,
+                state = state,
+                nameUsable = nameUsable,
+                callbacks = callbacks,
+            )
+        }
+        else -> AddRemoteCredentialStep(state = state, nameUsable = nameUsable, callbacks = callbacks)
     }
 }
 
@@ -251,14 +263,12 @@ private fun AddRemoteWrapperStep(
 ) {
     val draft = state.draft
     val updateDraft = callbacks.onUpdateDraft ?: {}
-    val isWrapperCrypt = wrapperType.equals("crypt", ignoreCase = true)
-    val isUnion = wrapperType.equals("union", ignoreCase = true)
     val wrapperOptions = remember(wrapperType, state.providersLoaded) {
         callbacks.allOptionsForBackend(wrapperType)
     }
     val wrapperTypedValues = remember(draft.wrapperTypedValues) {
-        DraftMutableMap(draft.wrapperTypedValues) { updated ->
-            updateDraft { it.copy(wrapperTypedValues = updated) }
+        DraftMutableMap(draft.wrapperTypedValues) { transform ->
+            updateDraft { it.copy(wrapperTypedValues = transform(it.wrapperTypedValues)) }
         }
     }
     WrapperForm(
@@ -296,7 +306,7 @@ private fun WrapperStepFooter(
     state: AddRemoteDialogState,
     callbacks: AddRemoteDialogCallbacks,
 ) {
-    val isWrapperCrypt = wrapperType.equals("crypt", ignoreCase = true)
+    val isWrapperCrypt = wrapperType.equals(TYPE_CRYPT, ignoreCase = true)
     val isUnion = wrapperType.equals("union", ignoreCase = true)
     val draft = state.draft
     val updateDraft = callbacks.onUpdateDraft ?: {}
@@ -353,8 +363,8 @@ private fun AddRemoteCredentialStep(
         callbacks.allOptionsForBackend(draft.type.trim())
     }
     val typedValues = remember(draft.typedValues) {
-        DraftMutableMap(draft.typedValues) { updated ->
-            updateDraft { it.copy(typedValues = updated) }
+        DraftMutableMap(draft.typedValues) { transform ->
+            updateDraft { it.copy(typedValues = transform(it.typedValues)) }
         }
     }
     val formStep = draft.step as? AddStep.CredentialForm
@@ -363,7 +373,7 @@ private fun AddRemoteCredentialStep(
             draft = draft,
             nameUsable = nameUsable,
             isOAuthByok = formStep?.isOAuthByok == true,
-            isCrypt = draft.type.trim().equals("crypt", ignoreCase = true),
+            isCrypt = draft.type.trim().equals(TYPE_CRYPT, ignoreCase = true),
             usePicker = state.pickerEntries != null,
             schemaOptions = schemaOptions,
             typedValues = typedValues,
@@ -401,24 +411,3 @@ private fun toCredentialFormCallbacks(
     onSaveClientSecret = callbacks.onSaveClientSecret,
     onClearClientSecret = callbacks.onClearClientSecret,
 )
-
-/**
- * Builds the key=value parameter text for a wrapper remote.
- * Union uses `upstreams = remote1: remote2:`, others use `remote = name:`.
- */
-private fun buildWrapperParams(
-    isUnion: Boolean,
-    selectedRemote: String,
-    selectedRemotes: Set<String>,
-    typedValues: Map<String, String>,
-): String {
-    val baseParam = if (isUnion) {
-        "upstreams=" + selectedRemotes.joinToString(" ") { "$it:" }
-    } else {
-        "remote=$selectedRemote:"
-    }
-    val extras = typedValues.entries
-        .filter { (_, v) -> v.isNotBlank() }
-        .joinToString("\n") { (k, v) -> "$k=$v" }
-    return if (extras.isBlank()) baseParam else "$baseParam\n$extras"
-}

@@ -38,7 +38,9 @@ internal class DaemonOAuthFlow(
      */
     private val onReauthComplete: (remoteName: String, success: Boolean) -> Unit = { _, _ -> },
     /** Called when a non-reauth daemon OAuth flow adds a new remote. */
-    private val onAccountAdded: (remoteName: String) -> Unit = {},
+    private val onAccountAdded: (remoteName: String, sessionId: Long) -> Unit = { _, _ -> },
+    /** Supplies the active Add-sheet session ID when [start] begins. */
+    private val currentAddSessionId: () -> Long = { 0L },
 ) {
 
     /** String resolution stays with the VM, which owns the Android Context. */
@@ -85,6 +87,7 @@ internal class DaemonOAuthFlow(
         isReauth: Boolean = false,
         forcePasteToken: Boolean = false,
     ) {
+        val addSessionId = currentAddSessionId()
         // UI-M2 belt-and-suspenders: a blank name would have the daemon write a
         // nameless remote and the flow dead-end. Bail with a clear message before
         // launching rather than after the user has signed in.
@@ -159,7 +162,7 @@ internal class DaemonOAuthFlow(
                             onReauthComplete(terminal.remoteName, true)
                         } else {
                             pendingRemoteResult.created(terminal.remoteName)
-                            onAccountAdded(terminal.remoteName)
+                            onAccountAdded(terminal.remoteName, addSessionId)
                         }
                         transient.update {
                             it.copy(
@@ -226,6 +229,9 @@ internal class DaemonOAuthFlow(
                         oauthInProgress = false,
                         daemonOAuthTokenPrompt = null,
                         daemonOAuthFieldPrompt = null,
+                        addDraft = it.addDraft.copy(
+                            daemon = it.addDraft.daemon.copy(token = "", fieldAnswer = ""),
+                        ),
                     )
                 }
                 orchestrator = null

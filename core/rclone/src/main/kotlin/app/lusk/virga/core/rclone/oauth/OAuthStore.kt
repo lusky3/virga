@@ -30,6 +30,7 @@ class OAuthStore @Inject constructor() {
     private data class TimedAuth(
         val auth: OAuthTokenExchanger.PendingAuth,
         val startedAtMs: Long,
+        val ownerId: String? = null,
     )
 
     private val _pending = AtomicReference<TimedAuth?>(null)
@@ -43,11 +44,24 @@ class OAuthStore @Inject constructor() {
     private val _results = MutableStateFlow<OAuthResult?>(null)
     val results: StateFlow<OAuthResult?> = _results.asStateFlow()
 
-    fun startPending(auth: OAuthTokenExchanger.PendingAuth) {
+    fun startPending(auth: OAuthTokenExchanger.PendingAuth, ownerId: String? = null) {
         // CAS: replace whatever was pending (including null) with the new auth.
         // This is safe under concurrent access: at most one pending auth is live
         // at a time, and any stale entry is atomically replaced.
-        _pending.set(TimedAuth(auth, System.currentTimeMillis()))
+        _pending.set(TimedAuth(auth, System.currentTimeMillis(), ownerId))
+    }
+
+    /**
+     * Atomically claims and clears the pending [OAuthResult] iff the active
+     * pending auth is owned by [ownerId] (or unowned). Prevents a second live
+     * ViewModel (e.g. the Remotes tab behind AddRemoteScreen) from stealing the
+     * redirect result.
+     */
+    fun claimResult(ownerId: String): OAuthResult? {
+        val pendingOwner = _pending.get()?.ownerId
+        if (pendingOwner != null && pendingOwner != ownerId) return null
+        val current = _results.value ?: return null
+        return if (_results.compareAndSet(current, null)) current else null
     }
 
     /**

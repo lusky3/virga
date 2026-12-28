@@ -65,26 +65,11 @@ internal fun ProviderPicker(
     val (wrappers, providers) = filtered.partition { state.setupKindFor(it.type) == SetupKind.Wrapper }
 
     Column(modifier = modifier) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = updateQuery,
-            label = { Text(stringResource(R.string.remotes_picker_search)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.None,
-                autoCorrectEnabled = false,
-                imeAction = ImeAction.Done,
-            ),
-            modifier = Modifier.fillMaxWidth(),
+        ProviderPickerSearchField(
+            query = query,
+            selectionEnabled = state.selectionEnabled,
+            onQueryChange = updateQuery,
         )
-        if (!state.selectionEnabled) {
-            Text(
-                stringResource(R.string.remotes_picker_name_required),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = VirgaSpacing.xs, bottom = VirgaSpacing.xs),
-            )
-        }
         ProviderPickerList(
             providers = providers,
             wrappers = wrappers,
@@ -99,6 +84,34 @@ internal fun ProviderPicker(
                 modifier = Modifier.padding(VirgaSpacing.md),
             )
         }
+    }
+}
+
+@Composable
+private fun ProviderPickerSearchField(
+    query: String,
+    selectionEnabled: Boolean,
+    onQueryChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        label = { Text(stringResource(R.string.remotes_picker_search)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Done,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (!selectionEnabled) {
+        Text(
+            stringResource(R.string.remotes_picker_name_required),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = VirgaSpacing.xs, bottom = VirgaSpacing.xs),
+        )
     }
 }
 

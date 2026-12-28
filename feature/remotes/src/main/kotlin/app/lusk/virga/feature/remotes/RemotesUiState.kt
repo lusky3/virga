@@ -42,6 +42,8 @@ data class RemotesUiState(
     val message: String? = null,
     /** providerId → user-supplied client ID, for providers using their own keys. */
     val customClientIds: Map<String, String> = emptyMap(),
+    /** True once the initial [OAuthKeyStore.clientIds] emission has arrived. */
+    val customClientIdsLoaded: Boolean = true,
     /** remoteName → quota; absent means not yet fetched or unsupported. */
     val quotas: Map<String, RemoteQuota> = emptyMap(),
     /** Remotes whose quota fetch is currently in flight — show a loading bar. */

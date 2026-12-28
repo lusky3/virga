@@ -192,6 +192,9 @@ class AddAccountFlowsComposeTest {
                 val transform = firstArg<(AddRemoteDraft) -> AddRemoteDraft>()
                 stateFlow.value = stateFlow.value.copy(addDraft = transform(stateFlow.value.addDraft))
             }
+            every { clearMessage() } answers {
+                stateFlow.value = stateFlow.value.copy(message = null)
+            }
         }
 
         composeRule.setContent {
@@ -212,6 +215,8 @@ class AddAccountFlowsComposeTest {
         )
         composeRule.waitForIdle()
 
+        // Error snackbar stays visible even after clearMessage() resets state.message to null.
+        composeRule.onNodeWithText("Sign-in failed: example error").assertIsDisplayed()
         composeRule.onNodeWithText("Completing sign-in…").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel sign-in").performClick()
         verify { vm.cancelOAuth() }

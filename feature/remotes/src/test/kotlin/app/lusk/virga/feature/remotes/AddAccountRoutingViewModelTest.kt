@@ -23,7 +23,9 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -341,21 +343,166 @@ class AddAccountRoutingViewModelTest {
     }
 
     @Test
-    fun `DraftMutableMap forwards put, remove, and clear consistently`() {
-        val snapshots = mutableListOf<Map<String, String>>()
-        val map = DraftMutableMap(mapOf("a" to "1")) { snapshots += it }
-        map["b"] = "2"
-        map["c"] = "3"
-        map.remove("a")
-        map.clear()
+    fun `DraftMutableMap forwards incremental mutations without overwriting concurrent edits`() {
+        var latest = mapOf("a" to "1")
+        val staleAdapter = DraftMutableMap(latest) { transform -> latest = transform(latest) }
+        // Simulate an intervening edit to another key while an async reader holds staleAdapter.
+        latest = latest + ("host" to "files.example.org")
+        staleAdapter["key_pem"] = "EXAMPLE_PEM"
+        staleAdapter.remove("a")
 
-        assertThat(snapshots).containsExactly(
-            mapOf("a" to "1", "b" to "2"),
-            mapOf("a" to "1", "b" to "2", "c" to "3"),
-            mapOf("b" to "2", "c" to "3"),
-            emptyMap<String, String>(),
-        ).inOrder()
+        assertThat(latest).containsExactly("host", "files.example.org", "key_pem", "EXAMPLE_PEM")
+
+        staleAdapter.clear()
+        assertThat(latest).isEmpty()
     }
+
+    @Test
+    fun `reauthRemote on F-Droid blank config uses daemon OAuth and clears reauthInProgress`() =
+        runTest(mainDispatcher.dispatcher) {
+            val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(DaemonOAuthOrchestrator.State.Starting)
+            val orchestrator: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) {
+                every { state } returns states
+            }
+            coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+                firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            }
+            coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
+            remotesFlow.value = listOf(Remote("fdroid-drive", "drive", needsReauth = true))
+            val vm = createViewModel(fdroidBlankConfig())
+            vm.daemonOAuthOrchestratorFactory = { orchestrator }
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.reauthRemote("fdroid-drive")
+            runCurrent()
+            assertThat(vm.uiState.value.reauthInProgress).contains("fdroid-drive")
+
+            states.value = DaemonOAuthOrchestrator.State.Complete("fdroid-drive")
+            advanceUntilIdle()
+            assertThat(vm.uiState.value.reauthInProgress).doesNotContain("fdroid-drive")
+            assertThat(vm.uiState.value.addedRemoteName).isNull()
+            collector.cancel()
+        }
+
+    @Test
+    fun `singleton OAuthStore routes redirect only to the ViewModel that started OAuth`() =
+        runTest(mainDispatcher.dispatcher) {
+            every { tokenExchanger.authorizeUrl(any()) } returns "https://accounts.example/auth"
+            coEvery { tokenExchanger.exchange(any(), any()) } returns Result.success("""{"access_token":"EXAMPLE_TK"}""")
+            coEvery { tokenExchanger.providerConfigExtras(any(), any()) } returns Result.success(emptyMap())
+            coEvery { repository.addRemote(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
+
+            val remotesTabVm = createViewModel(builtInConfig())
+            val addScreenVm = createViewModel(builtInConfig())
+            val c1 = backgroundScope.launch { remotesTabVm.uiState.collect {} }
+            val c2 = backgroundScope.launch { addScreenVm.uiState.collect {} }
+            advanceUntilIdle()
+
+            addScreenVm.startOAuth(OAuthProviders.GoogleDrive, "from-add-screen")
+            advanceUntilIdle()
+            val pendingSlot = slot<OAuthTokenExchanger.PendingAuth>()
+            verify { tokenExchanger.authorizeUrl(capture(pendingSlot)) }
+
+            store.emit(OAuthResult.Success(state = pendingSlot.captured.state, code = "EXAMPLE_CODE"))
+            advanceUntilIdle()
+
+            assertThat(addScreenVm.uiState.value.addedRemoteName).isEqualTo("from-add-screen")
+            assertThat(remotesTabVm.uiState.value.addedRemoteName).isNull()
+            assertThat(remotesTabVm.uiState.value.message).isNull()
+            c1.cancel()
+            c2.cancel()
+        }
+
+    @Test
+    fun `customClientIdsLoaded waits for first DataStore emission`() =
+        runTest(mainDispatcher.dispatcher) {
+            val pendingIds = MutableSharedFlow<Map<String, String>>(replay = 0)
+            val pendingKeyStore: OAuthKeyStore = mockk(relaxed = true) {
+                every { clientIds } returns pendingIds
+            }
+            val vm = RemotesViewModel(
+                context = context,
+                repository = repository,
+                oauthConfig = fdroidBlankConfig(),
+                oauthStore = store,
+                tokenExchanger = tokenExchanger,
+                oauthKeyStore = pendingKeyStore,
+                apiClient = apiClient,
+                dispatchers = testDispatchers,
+                pendingRemoteResult = PendingRemoteResult(),
+            )
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            assertThat(vm.uiState.value.customClientIdsLoaded).isFalse()
+
+            pendingIds.emit(mapOf(OAuthProviders.Dropbox.id to "EXAMPLE_DBX_ID"))
+            advanceUntilIdle()
+            assertThat(vm.uiState.value.customClientIdsLoaded).isTrue()
+            assertThat(vm.uiState.value.customClientIds).containsEntry(OAuthProviders.Dropbox.id, "EXAMPLE_DBX_ID")
+            collector.cancel()
+        }
+
+    @Test
+    fun `stale completion after cancel and reopen does not close newer add session`() =
+        runTest(mainDispatcher.dispatcher) {
+            val addGate = CompletableDeferred<Result<Unit>>()
+            coEvery { repository.addRemote("first", any(), any(), any()) } coAnswers { addGate.await() }
+            coEvery { repository.testConnectivity(any()) } returns Result.success(Unit)
+            val vm = createViewModel(builtInConfig())
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.openAddSheet()
+            vm.addRemote("first", "s3", emptyMap()) { _, _ -> }
+            runCurrent()
+
+            // User closes the first sheet and starts typing in a brand new Add session.
+            vm.dismissAddSheet()
+            vm.openAddSheet()
+            vm.updateAddDraft { it.copy(name = "second-draft") }
+            advanceUntilIdle()
+
+            // Delayed completion of the first add must not wipe or close the second session.
+            addGate.complete(Result.success(Unit))
+            advanceUntilIdle()
+
+            assertThat(vm.uiState.value.addSheetOpen).isTrue()
+            assertThat(vm.uiState.value.addDraft.name).isEqualTo("second-draft")
+            assertThat(vm.uiState.value.addedRemoteName).isNull()
+            collector.cancel()
+        }
+
+    @Test
+    fun `daemon OAuth cancellation clears unfinished fieldAnswer and token in draft`() =
+        runTest(mainDispatcher.dispatcher) {
+            val states = MutableStateFlow<DaemonOAuthOrchestrator.State>(DaemonOAuthOrchestrator.State.Starting)
+            val orchestrator: DaemonOAuthOrchestrator = mockk(relaxUnitFun = true) {
+                every { state } returns states
+            }
+            coEvery { repository.withDaemonForOAuth<Any?>(any()) } coAnswers {
+                firstArg<suspend (RcloneDaemon) -> Any?>()(mockk(relaxed = true))
+            }
+            val vm = createViewModel(fdroidBlankConfig())
+            vm.daemonOAuthOrchestratorFactory = { orchestrator }
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.updateAddDraft {
+                it.copy(daemon = DaemonOAuthDraft(clientId = "EXAMPLE_ID", fieldAnswer = "EXAMPLE_ANS", token = "EXAMPLE_TK"))
+            }
+            vm.startDaemonOAuth(type = "onedrive", name = "od")
+            runCurrent()
+            states.value = DaemonOAuthOrchestrator.State.Cancelled
+            advanceUntilIdle()
+
+            assertThat(vm.uiState.value.addDraft.daemon.fieldAnswer).isEmpty()
+            assertThat(vm.uiState.value.addDraft.daemon.token).isEmpty()
+            assertThat(vm.uiState.value.addDraft.daemon.clientId).isEqualTo("EXAMPLE_ID")
+            collector.cancel()
+        }
 
     @Test
     fun `shouldShowOAuthProgressDialog hides modal while daemon prompt needs user input`() {

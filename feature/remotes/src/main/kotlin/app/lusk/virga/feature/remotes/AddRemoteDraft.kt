@@ -136,6 +136,7 @@ internal data class AddRemoteDialogState(
     val editMode: EditModeState? = null,
     val draft: AddRemoteDraft = AddRemoteDraft(),
     val editDraft: EditRemoteDraft = EditRemoteDraft(),
+    val customClientIdsLoaded: Boolean = true,
 )
 
 /** Callbacks for [AddRemoteDialog]. */
@@ -173,6 +174,17 @@ internal fun sensitiveOptionKeys(options: List<RemoteOption>): Set<String> =
     options.filter { it.isPassword || it.sensitive }.map { it.name }.toSet()
 
 /**
+ * True when either a user-saved custom client ID or a built-in client ID is
+ * configured for [providerId].
+ */
+internal fun hasOAuthClientId(
+    providerId: String,
+    oauthConfig: OAuthConfig,
+    customClientIds: Map<String, String>,
+): Boolean = !customClientIds[providerId].isNullOrBlank() ||
+    oauthConfig.clientId(providerId).isNotBlank()
+
+/**
  * Routes a backend [type] using [catalog], downgrading a bundled OAuth provider
  * (Google Drive, OneDrive, Dropbox) to `SetupKind.OAuth(bundled = false)` when
  * neither a built-in nor a user-saved client ID is configured (e.g. F-Droid
@@ -189,20 +201,22 @@ internal fun resolveSetupKind(
     if (kind !is SetupKind.OAuth || !kind.bundled) return kind
     val provider = OAuthProviders.All.firstOrNull { it.type.equals(type, ignoreCase = true) }
         ?: return SetupKind.OAuth(bundled = false)
-    val hasSaved = !customClientIds[provider.id].isNullOrBlank()
-    val hasBuiltIn = oauthConfig.clientId(provider.id).isNotBlank()
-    return if (hasSaved || hasBuiltIn) kind else SetupKind.OAuth(bundled = false)
+    return if (hasOAuthClientId(provider.id, oauthConfig, customClientIds)) {
+        kind
+    } else {
+        SetupKind.OAuth(bundled = false)
+    }
 }
 
 /**
  * MutableMap adapter backed by an immutable [initial] snapshot from ViewModel
- * state, forwarding every mutation via [onChanged]. Mutates an internal copy
- * synchronously so multiple writes in one callback stay consistent before the
- * next recomposition.
+ * state, forwarding incremental mutations via [onTransform] so concurrent
+ * async writes (e.g. SFTP key file import) merge into the latest draft instead
+ * of overwriting intervening edits to other keys.
  */
 internal class DraftMutableMap(
     initial: Map<String, String>,
-    private val onChanged: (Map<String, String>) -> Unit,
+    private val onTransform: ((Map<String, String>) -> Map<String, String>) -> Unit,
 ) : AbstractMutableMap<String, String>() {
 
     private val backing = LinkedHashMap(initial)
@@ -212,20 +226,41 @@ internal class DraftMutableMap(
 
     override fun put(key: String, value: String): String? {
         val prev = backing.put(key, value)
-        onChanged(LinkedHashMap(backing))
+        onTransform { current -> current + (key to value) }
         return prev
     }
 
     override fun remove(key: String): String? {
         val prev = backing.remove(key)
-        if (prev != null) onChanged(LinkedHashMap(backing))
+        if (prev != null) onTransform { current -> current - key }
         return prev
     }
 
     override fun clear() {
         if (backing.isNotEmpty()) {
             backing.clear()
-            onChanged(emptyMap())
+            onTransform { emptyMap() }
         }
     }
+}
+
+/**
+ * Builds the key=value parameter text for a wrapper remote.
+ * Union uses `upstreams = remote1: remote2:`, others use `remote = name:`.
+ */
+internal fun buildWrapperParams(
+    isUnion: Boolean,
+    selectedRemote: String,
+    selectedRemotes: Set<String>,
+    typedValues: Map<String, String>,
+): String {
+    val baseParam = if (isUnion) {
+        "upstreams=" + selectedRemotes.joinToString(" ") { "$it:" }
+    } else {
+        "remote=$selectedRemote:"
+    }
+    val extras = typedValues.entries
+        .filter { (_, v) -> v.isNotBlank() }
+        .joinToString("\n") { (k, v) -> "$k=$v" }
+    return if (extras.isBlank()) baseParam else "$baseParam\n$extras"
 }

@@ -87,4 +87,19 @@ class OAuthStoreTest {
         store.clearResult()
         assertThat(store.results.value).isNull()
     }
+
+    @Test
+    fun `claimResult delivers result only to the owning caller and clears it atomically`() {
+        val store = OAuthStore()
+        store.startPending(pending("state-1"), ownerId = "owner-a")
+        val emitted = OAuthResult.Success(state = "state-1", code = "c")
+        store.emit(emitted)
+
+        assertThat(store.claimResult("owner-b")).isNull()
+        assertThat(store.results.value).isEqualTo(emitted)
+
+        assertThat(store.claimResult("owner-a")).isEqualTo(emitted)
+        assertThat(store.results.value).isNull()
+        assertThat(store.claimResult("owner-a")).isNull()
+    }
 }

@@ -148,23 +148,31 @@ class RemotesViewModel @Inject constructor(
     /** Picker entries for the Add-remote picker, or null when schema is not loaded. */
     fun pickerEntries(): List<PickerEntry>? = catalog?.pickerEntries()
 
-    /** Latest user-saved BYO client IDs, kept eagerly so [setupKindFor] always sees them. */
-    private val customClientIdsFlow: StateFlow<Map<String, String>> =
-        oauthKeyStore.clientIds.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    /** Latest user-saved BYO client IDs; null until DataStore delivers its first emission. */
+    private val customClientIdsFlow: StateFlow<Map<String, String>?> =
+        oauthKeyStore.clientIds.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Unique owner ID for singleton [OAuthStore] redirect attribution. */
+    private val oauthOwnerId: String = java.util.UUID.randomUUID().toString()
+
+    /** Monotonic Add-sheet session counter so stale completions cannot close a newer draft. */
+    private var addSessionId: Long = 0L
 
     /** Classification of a backend type for routing the Add-remote flow. */
     fun setupKindFor(type: String): SetupKind =
-        resolveSetupKind(type, catalog, oauthConfig, customClientIdsFlow.value)
+        resolveSetupKind(type, catalog, oauthConfig, customClientIdsFlow.value.orEmpty())
 
     private val transient = MutableStateFlow(RemotesTransientState())
 
     /** Opens the Add Remote sheet with a fresh in-memory draft. */
     fun openAddSheet() {
+        addSessionId++
         transient.update { it.copy(addSheetOpen = true, addDraft = AddRemoteDraft()) }
     }
 
     /** Closes the Add Remote sheet and discards its in-memory draft (including secrets). */
     fun dismissAddSheet() {
+        addSessionId++
         transient.update { it.copy(addSheetOpen = false, addDraft = AddRemoteDraft()) }
     }
 
@@ -183,7 +191,9 @@ class RemotesViewModel @Inject constructor(
         transient.update { it.copy(addedRemoteName = null) }
     }
 
-    private fun markAccountAdded(remoteName: String) {
+    private fun markAccountAdded(remoteName: String, sessionId: Long) {
+        if (sessionId != addSessionId) return
+        addSessionId++
         transient.update {
             it.copy(
                 addedRemoteName = remoteName,
@@ -387,6 +397,7 @@ class RemotesViewModel @Inject constructor(
         params: Map<String, String>,
         onResult: (success: Boolean, error: String?) -> Unit,
     ) {
+        val sessionId = addSessionId
         viewModelScope.launch {
             // rclone backend types are always lowercase ("drive", "s3", …).
             // Lowercase here so a remote still creates even if the keyboard
@@ -398,7 +409,7 @@ class RemotesViewModel @Inject constructor(
             val result = repository.addRemote(name.trim(), trimmedType, params, sensitiveKeys)
             if (result.isSuccess) {
                 pendingRemoteResult.created(name.trim())
-                markAccountAdded(name.trim())
+                markAccountAdded(name.trim(), sessionId)
                 val connResult = repository.testConnectivity(name.trim())
                 val warning = when {
                     connResult.isFailure ->
@@ -526,6 +537,7 @@ class RemotesViewModel @Inject constructor(
         val trimmedPath = basePath.trim().trimStart('/')
         val baseRemoteSpec = if (trimmedPath.isEmpty()) "$baseRemote:" else "$baseRemote:$trimmedPath"
         val saltOrNull = salt.trim().ifBlank { null }
+        val sessionId = addSessionId
         viewModelScope.launch {
             val result = repository.addCryptRemote(
                 name = name.trim(),
@@ -535,7 +547,7 @@ class RemotesViewModel @Inject constructor(
             )
             if (result.isSuccess) {
                 pendingRemoteResult.created(name.trim())
-                markAccountAdded(name.trim())
+                markAccountAdded(name.trim(), sessionId)
                 transient.update {
                     it.copy(
                         message = context.getString(R.string.remotes_msg_crypt_created, name.trim()),
@@ -668,7 +680,16 @@ class RemotesViewModel @Inject constructor(
             return
         }
         transient.update { it.copy(reauthInProgress = it.reauthInProgress + remoteName) }
-        viewModelScope.launch { systemOAuth.start(provider, remoteName, isReauth = true) }
+        val hasClientId = hasOAuthClientId(
+            provider.id,
+            oauthConfig,
+            customClientIdsFlow.value.orEmpty(),
+        )
+        if (hasClientId) {
+            viewModelScope.launch { systemOAuth.start(provider, remoteName, isReauth = true) }
+        } else {
+            daemonOAuth.start(provider.type, remoteName, isReauth = true)
+        }
     }
 
     /**
@@ -776,7 +797,8 @@ class RemotesViewModel @Inject constructor(
                 refreshing = t.refreshing,
                 oauthInProgress = t.oauthInProgress,
                 message = t.message,
-                customClientIds = customIds,
+                customClientIds = customIds.orEmpty(),
+                customClientIdsLoaded = customIds != null,
                 quotas = quota.quotas,
                 quotaLoading = quota.loading,
                 quotaEpoch = quota.epoch,
@@ -844,6 +866,7 @@ class RemotesViewModel @Inject constructor(
         onLaunchUrl = { _launchUrl.value = it },
         onReauthComplete = { name, _ -> clearReauthInProgress(name) },
         onAccountAdded = ::markAccountAdded,
+        currentAddSessionId = { addSessionId },
     )
 
     /** Bundled (Custom Tabs + PKCE) OAuth flow — see [SystemOAuthFlow]. */
@@ -864,6 +887,8 @@ class RemotesViewModel @Inject constructor(
             daemonOAuth.start(type, name, clientId, clientSecret, isReauth)
         },
         onAccountAdded = ::markAccountAdded,
+        ownerId = oauthOwnerId,
+        currentAddSessionId = { addSessionId },
     )
 
     /** Test seam — see [DaemonOAuthFlow.orchestratorFactory]. */
@@ -929,11 +954,14 @@ class RemotesViewModel @Inject constructor(
     // NPE when the user returns from a backgrounded OAuth redirect.
     init {
         // Observe the redirect activity's results for the lifetime of the VM.
+        // Only the VM that started the pending auth claims and consumes its result.
         viewModelScope.launch {
             oauthStore.results.collect { result ->
                 if (result != null) {
-                    systemOAuth.onResult(result)
-                    oauthStore.clearResult()
+                    val claimed = oauthStore.claimResult(oauthOwnerId)
+                    if (claimed != null) {
+                        systemOAuth.onResult(claimed)
+                    }
                 }
             }
         }

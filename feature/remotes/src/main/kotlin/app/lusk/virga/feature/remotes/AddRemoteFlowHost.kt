@@ -1,40 +1,28 @@
 package app.lusk.virga.feature.remotes
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import app.lusk.virga.core.common.model.RemoteOption
 import app.lusk.virga.core.common.model.RemoteProvider
-import app.lusk.virga.core.designsystem.theme.VirgaSpacing
 import app.lusk.virga.feature.remotes.oauth.launchCustomTab
+import kotlinx.coroutines.launch
 
 /**
  * True when the modal "Completing sign-in…" progress dialog should cover the
@@ -91,7 +79,9 @@ internal fun ObserveOAuthLaunchUrl(
 
 /**
  * Displays ViewModel snackbar messages in [snackbar], clearing [message] before
- * showing so navigation away cannot replay a stale message on return.
+ * showing so navigation away cannot replay a stale message on return. Launches
+ * `showSnackbar` on [rememberCoroutineScope] so clearing [message] to null does
+ * not cancel the active snackbar when `LaunchedEffect(message)` recomposes.
  */
 @Composable
 internal fun ObserveRemotesMessage(
@@ -99,10 +89,11 @@ internal fun ObserveRemotesMessage(
     snackbar: SnackbarHostState,
     onClear: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     LaunchedEffect(message) {
         message?.let { msg ->
             onClear()
-            snackbar.showSnackbar(msg)
+            scope.launch { snackbar.showSnackbar(msg) }
         }
     }
 }
@@ -148,6 +139,7 @@ internal fun BoundAddRemoteDialog(
             daemonOAuthTokenPrompt = state.daemonOAuthTokenPrompt,
             daemonOAuthFieldPrompt = state.daemonOAuthFieldPrompt,
             draft = state.addDraft,
+            customClientIdsLoaded = state.customClientIdsLoaded,
         ),
         callbacks = buildAddCallbacks(viewModel, onDismiss),
     )
@@ -234,110 +226,4 @@ internal fun BoundEditRemoteDialog(
             onUpdateEditDraft = viewModel::updateEditDraft,
         ),
     )
-}
-
-@Composable
-internal fun EditRemoteContent(
-    editMode: EditModeState,
-    state: AddRemoteDialogState,
-    callbacks: AddRemoteDialogCallbacks,
-) {
-    val editSchemaOptions = remember(editMode, state.providersLoaded) {
-        callbacks.allOptionsForBackend(editMode.remoteType)
-    }
-    val sensitiveKeys = remember(editMode, editSchemaOptions) {
-        editMode.passwordKeys + editSchemaOptions?.let(::sensitiveOptionKeys).orEmpty()
-    }
-    val updateEdit = callbacks.onUpdateEditDraft ?: {}
-    LaunchedEffect(editMode.remoteName, editSchemaOptions) {
-        if (editSchemaOptions != null && state.editDraft.seededForRemote != editMode.remoteName) {
-            val initial = editMode.loadedParams
-                .filterKeys { k -> k != "type" && k !in sensitiveKeys }
-            updateEdit { it.copy(values = initial, seededForRemote = editMode.remoteName) }
-        }
-    }
-    val editValues = remember(state.editDraft.values) {
-        DraftMutableMap(state.editDraft.values) { updated ->
-            updateEdit { it.copy(values = updated) }
-        }
-    }
-    EditRemoteFormColumn(
-        editMode = editMode,
-        editSchemaOptions = editSchemaOptions,
-        editValues = editValues,
-        state = state,
-        callbacks = callbacks,
-    )
-}
-
-@Composable
-private fun EditRemoteFormColumn(
-    editMode: EditModeState,
-    editSchemaOptions: List<RemoteOption>?,
-    editValues: MutableMap<String, String>,
-    state: AddRemoteDialogState,
-    callbacks: AddRemoteDialogCallbacks,
-) {
-    val updateEdit = callbacks.onUpdateEditDraft ?: {}
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = VirgaSpacing.lg, vertical = VirgaSpacing.sm)
-            .padding(bottom = VirgaSpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(VirgaSpacing.sm),
-    ) {
-        Text(
-            stringResource(R.string.remotes_edit_dialog_title),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(bottom = VirgaSpacing.sm),
-        )
-        OutlinedTextField(
-            value = editMode.remoteName,
-            onValueChange = {},
-            label = { Text(stringResource(R.string.remotes_edit_field_name_readonly)) },
-            enabled = false,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (editSchemaOptions != null) {
-            TypedOptionFields(
-                options = editSchemaOptions,
-                values = editValues,
-                showAdvanced = state.editDraft.showAdvanced,
-                onToggleAdvanced = { updateEdit { it.copy(showAdvanced = !it.showAdvanced) } },
-                backendType = editMode.remoteType.ifEmpty { null },
-            )
-            if (editSchemaOptions.any { it.isPassword || it.sensitive }) {
-                Text(
-                    stringResource(R.string.remotes_edit_password_keep_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        EditRemoteFooter(state = state, callbacks = callbacks)
-    }
-}
-
-@Composable
-private fun EditRemoteFooter(
-    state: AddRemoteDialogState,
-    callbacks: AddRemoteDialogCallbacks,
-) {
-    if (state.error != null) {
-        Text(
-            state.error,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = callbacks.onDismiss) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
-            Text(stringResource(R.string.remotes_back))
-        }
-        TextButton(onClick = { callbacks.onEditConfirm(state.editDraft.values) }) {
-            Text(stringResource(R.string.remotes_edit_save))
-        }
-    }
 }

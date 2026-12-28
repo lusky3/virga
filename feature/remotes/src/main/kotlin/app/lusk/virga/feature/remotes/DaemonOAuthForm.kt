@@ -146,7 +146,10 @@ private fun DaemonOAuthStageContent(
                 callbacks.onSubmitFieldAnswer(answer)
                 onDraftChange(draft.copy(fieldAnswer = ""))
             },
-            onCancel = callbacks.onCancel,
+            onCancel = {
+                onDraftChange(draft.copy(fieldAnswer = ""))
+                callbacks.onCancel()
+            },
         )
         state.tokenPrompt != null -> DaemonOAuthPasteStage(
             instructions = state.tokenPrompt,
@@ -156,7 +159,10 @@ private fun DaemonOAuthStageContent(
                 callbacks.onSubmitToken(pasted.trim())
                 onDraftChange(draft.copy(token = ""))
             },
-            onCancel = callbacks.onCancel,
+            onCancel = {
+                onDraftChange(draft.copy(token = ""))
+                callbacks.onCancel()
+            },
         )
         state.oauthInProgress -> DaemonOAuthWaitingRow(onCancel = callbacks.onCancel)
         else -> DaemonOAuthConnectButtons(

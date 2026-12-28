@@ -44,8 +44,14 @@ internal class SystemOAuthFlow(
      */
     private val onDaemonOAuth: ByoGoogleDaemonCallback = { _, _, _, _, _ -> },
     /** Called when a non-reauth OAuth flow successfully adds a new remote. */
-    private val onAccountAdded: (remoteName: String) -> Unit = {},
+    private val onAccountAdded: (remoteName: String, sessionId: Long) -> Unit = { _, _ -> },
+    /** Unique owner tag so only the originating ViewModel claims its redirect result. */
+    private val ownerId: String? = null,
+    /** Supplies the active Add-sheet session ID when [start] registers a pending auth. */
+    private val currentAddSessionId: () -> Long = { 0L },
 ) {
+    /** Add-sheet session active when [start] registered the pending OAuth flow. */
+    private var pendingAddSessionId: Long = 0L
 
     /**
      * Starts the OAuth flow for [provider]; the authorize URL surfaces via [onLaunchUrl].
@@ -59,11 +65,17 @@ internal class SystemOAuthFlow(
      * without the app redirect scheme. The unsupported-BYO message fires only when the
      * override client ID is present but NO secret is provided (PKCE BYO-Google can't work).
      */
-    suspend fun start(provider: OAuthProvider, remoteName: String, isReauth: Boolean = false) {
+    suspend fun start(
+        provider: OAuthProvider,
+        remoteName: String,
+        isReauth: Boolean = false,
+    ) {
+        val addSessionId = currentAddSessionId()
         // UI-M2 belt-and-suspenders: a blank remote name would make this round-trip
         // dead-end at the post-sign-in `pending.remoteName.isBlank()` check with a
         // misleading "state mismatch" message. Bail before launching the browser.
         if (remoteName.isBlank()) {
+            if (isReauth) onReauthComplete(remoteName, false)
             transient.value = transient.value.copy(
                 message = context.getString(R.string.remotes_msg_enter_name_first),
             )
@@ -73,6 +85,7 @@ internal class SystemOAuthFlow(
         val override = oauthKeyStore.clientId(provider.id)
         val clientId = override ?: oauthConfig.clientId(provider.id)
         if (clientId.isBlank()) {
+            if (isReauth) onReauthComplete(remoteName, false)
             transient.value = transient.value.copy(
                 message = context.getString(R.string.remotes_msg_oauth_not_configured, provider.displayName),
             )
@@ -87,7 +100,11 @@ internal class SystemOAuthFlow(
         // Resolve the redirect URI (recomputed for a BYO Google client) and reject the
         // runtime-unregisterable BYO-Google scheme; a null result means the flow was
         // refused and the user-facing message is already set.
-        val redirectUri = resolveRedirectUri(provider, clientId, override) ?: return
+        val redirectUri = resolveRedirectUri(provider, clientId, override)
+        if (redirectUri == null) {
+            if (isReauth) onReauthComplete(remoteName, false)
+            return
+        }
         val pending = OAuthTokenExchanger.PendingAuth(
             provider = provider,
             // Opaque CSRF nonce from the same explicit-SecureRandom generator as the
@@ -99,7 +116,8 @@ internal class SystemOAuthFlow(
             remoteName = remoteName,
             isReauth = isReauth,
         )
-        oauthStore.startPending(pending)
+        pendingAddSessionId = addSessionId
+        oauthStore.startPending(pending, ownerId)
         transient.value = transient.value.copy(oauthInProgress = true, message = null)
         onLaunchUrl(tokenExchanger.authorizeUrl(pending))
     }
@@ -204,6 +222,7 @@ internal class SystemOAuthFlow(
                     )
                     return
                 }
+                val completedSessionId = pendingAddSessionId
                 val remoteName = pending.remoteName
                 val tokenResult = tokenExchanger.exchange(pending, result.code)
                 val tokenJson = tokenResult.getOrElse { error ->
@@ -239,7 +258,7 @@ internal class SystemOAuthFlow(
                         onReauthComplete(remoteName, true)
                     } else {
                         pendingRemoteResult.created(remoteName)
-                        onAccountAdded(remoteName)
+                        onAccountAdded(remoteName, completedSessionId)
                     }
                 } else {
                     if (pending.isReauth) onReauthComplete(remoteName, false)
