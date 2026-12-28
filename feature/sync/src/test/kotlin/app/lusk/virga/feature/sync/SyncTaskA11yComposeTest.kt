@@ -38,14 +38,14 @@ class SyncTaskA11yComposeTest {
         intervalMinutes = 60,
     )
 
-    private fun showCard(onClick: () -> Unit) {
+    private fun showCard(inSelectionMode: Boolean = false, onClick: () -> Unit) {
         composeRule.setContent {
             VirgaTheme {
                 SyncTaskCard(
                     task = task,
                     latestRun = null,
                     selected = false,
-                    inSelectionMode = false,
+                    inSelectionMode = inSelectionMode,
                     onSyncNow = {},
                     onCancelSync = {},
                     onToggleEnabled = {},
@@ -81,6 +81,16 @@ class SyncTaskA11yComposeTest {
             it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open task"
         }).performClick()
         assertThat(opened).isEqualTo(1)
+    }
+
+    @Test
+    fun cardIsNotLabeledOpenTaskInSelectionMode() {
+        showCard(inSelectionMode = true) {}
+        composeRule.onAllNodes(
+            SemanticsMatcher("open-task label") {
+                it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open task"
+            },
+        ).assertCountEquals(0)
     }
 
     @Test

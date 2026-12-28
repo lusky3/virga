@@ -81,7 +81,10 @@ internal fun SyncTaskCard(
         onClick = onClick,
         onLongClick = onLongClick,
         contentPadding = PaddingValues(start = VirgaSpacing.sm, end = VirgaSpacing.xs, top = VirgaSpacing.md, bottom = VirgaSpacing.md),
-        modifier = Modifier.semantics { onClick(label = openCd, action = null) },
+        modifier = Modifier.semantics {
+            // The row click toggles selection in selection mode, so only label it "Open task" outside it.
+            if (!inSelectionMode) onClick(label = openCd, action = null)
+        },
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
