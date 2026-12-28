@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+private const val SAF_SCHEME = "content://"
+
 enum class WizardStep { INTRO, ACCOUNT, SOURCE, DESTINATION, DIRECTION_NAME, DONE }
 
 data class WizardState(
@@ -38,6 +40,12 @@ data class WizardState(
     val canAdvanceSource: Boolean get() = sourcePath.isNotBlank()
     val canAdvanceDestination: Boolean get() = remotePath.isNotBlank()
     val canFinish: Boolean get() = taskName.isNotBlank() && !saving
+
+    /**
+     * Two-way sync can't run on a folder picked through Android's folder picker
+     * (a `content://` address), so the wizard must not offer or save it there.
+     */
+    val twoWayUnavailable: Boolean get() = sourcePath.startsWith(SAF_SCHEME)
 }
 
 @HiltViewModel
@@ -83,7 +91,13 @@ class FirstSyncWizardViewModel @Inject constructor(
         val folderName = friendlyFolderName(path)
         _state.update { s ->
             val nameToSet = if (s.taskName.isBlank() && folderName.isNotBlank()) folderName else s.taskName
-            s.copy(sourcePath = path, taskName = nameToSet)
+            val picked = s.copy(sourcePath = path, taskName = nameToSet)
+            // A folder that can't do two-way pulls an earlier Two-way choice back to Upload.
+            if (picked.twoWayUnavailable && picked.direction == SyncDirection.BISYNC) {
+                picked.copy(direction = SyncDirection.UPLOAD)
+            } else {
+                picked
+            }
         }
     }
 
@@ -104,7 +118,9 @@ class FirstSyncWizardViewModel @Inject constructor(
 
     fun setRemotePath(path: String) = _state.update { it.copy(remotePath = path) }
 
-    fun setDirection(dir: SyncDirection) = _state.update { it.copy(direction = dir) }
+    fun setDirection(dir: SyncDirection) = _state.update {
+        if (dir == SyncDirection.BISYNC && it.twoWayUnavailable) it else it.copy(direction = dir)
+    }
 
     fun setTaskName(name: String) = _state.update { it.copy(taskName = name) }
 
@@ -135,6 +151,10 @@ class FirstSyncWizardViewModel @Inject constructor(
     fun save(onSaved: (taskId: Long) -> Unit) {
         val s = _state.value
         if (!s.canFinish) return
+        if (s.direction == SyncDirection.BISYNC && s.twoWayUnavailable) {
+            _state.update { it.copy(saveError = TWO_WAY_UNAVAILABLE_ERROR) }
+            return
+        }
         _state.update { it.copy(saving = true, saveError = null) }
         viewModelScope.launch {
             runCatching {
@@ -158,5 +178,9 @@ class FirstSyncWizardViewModel @Inject constructor(
                 _state.update { it.copy(saving = false, saveError = e.message ?: "Save failed") }
             }
         }
+    }
+
+    private companion object {
+        const val TWO_WAY_UNAVAILABLE_ERROR = "Two-way sync isn't available for this folder on this device."
     }
 }
