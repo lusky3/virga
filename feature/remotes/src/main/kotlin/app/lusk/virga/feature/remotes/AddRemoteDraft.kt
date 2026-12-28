@@ -214,8 +214,6 @@ internal fun resolveSetupKind(
  * async writes (e.g. SFTP key file import) merge into the latest draft instead
  * of overwriting intervening edits to other keys.
  */
-internal val DEBUG_TRACE = java.util.concurrent.CopyOnWriteArrayList<String>()
-
 internal class DraftMutableMap(
     initial: Map<String, String>,
     private val onTransform: ((Map<String, String>) -> Map<String, String>) -> Unit,
@@ -232,9 +230,6 @@ internal class DraftMutableMap(
 
     override fun put(key: String, value: String): String? {
         val prev = backing.put(key, value)
-        if (value.isEmpty() && !prev.isNullOrEmpty()) {
-            DEBUG_TRACE.add(Throwable("put($key, empty) prev=$prev").stackTraceToString().lines().take(25).joinToString("\n"))
-        }
         onTransform { current -> current + (key to value) }
         return prev
     }

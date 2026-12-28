@@ -313,7 +313,7 @@ class AddAccountFlowsComposeTest {
         composeRule.onNodeWithText("pass").performScrollTo().requestFocus()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("pass").assertIsFocused()
-        assertWithMessage("draft: ${vm.uiState.value.addDraft} TRACE: ${DEBUG_TRACE.joinToString("\n--\n")}")
+        assertWithMessage("draft after focusing pass: ${vm.uiState.value.addDraft}")
             .that(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
         composeRule.onNodeWithText("pass").performTextInput("EXAMPLE_CRED_ROTATE")
         composeRule.waitForIdle()
