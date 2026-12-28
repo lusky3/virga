@@ -204,8 +204,12 @@
     <string name="sync_interval_calendar_option">Specific days &amp; time</string>
     <string name="sync_schedule_time_label">Time</string>
     <string name="sync_schedule_cron_preview">Cron: %1$s</string>
-    <string name="sync_schedule_decrement">Decrease</string>
-    <string name="sync_schedule_increment">Increase</string>
+    <string name="sync_schedule_decrement_hour">Decrease hour</string>
+    <string name="sync_schedule_increment_hour">Increase hour</string>
+    <string name="sync_schedule_decrement_minute">Decrease minutes</string>
+    <string name="sync_schedule_increment_minute">Increase minutes</string>
+    <string name="sync_edit_cd_clear_field">Clear field</string>
+    <string name="sync_task_cd_enabled_switch">Automatic sync for %1$s</string>
     <string name="sync_schedule_add_time">Add time</string>
     <string name="sync_schedule_remove_time">Remove time</string>
 

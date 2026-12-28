@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import app.lusk.virga.core.designsystem.theme.rememberReduceMotion
 import app.lusk.virga.core.designsystem.component.VirgaCard
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -223,7 +224,7 @@ private fun RemoteQuotaRow(quota: RemoteQuota?, loading: Boolean) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                LinearWavyProgressIndicator(
+                MotionAwareProgressBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = VirgaSpacing.xs)
@@ -273,12 +274,23 @@ private fun ConnectivityTestingRow() {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        LinearWavyProgressIndicator(
+        MotionAwareProgressBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = VirgaSpacing.xs)
                 .semantics { contentDescription = testingLabel },
         )
+    }
+}
+
+/** Indeterminate bar: wavy normally, the plain static-style bar when the user turned animations off. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MotionAwareProgressBar(modifier: Modifier) {
+    if (rememberReduceMotion()) {
+        LinearProgressIndicator(modifier = modifier)
+    } else {
+        LinearWavyProgressIndicator(modifier = modifier)
     }
 }
 

@@ -8,6 +8,8 @@ import androidx.compose.ui.graphics.Color
 // Light-theme primary / secondary
 val VirgaBlue = Color(0xFF1E6FD9)
 val VirgaTeal = Color(0xFF1FA8A0)
+val VirgaTealAccessible = Color(0xFF00796F)       // light-theme teal for text/icons: 4.8:1 on cards, 5.3:1 on white
+val VirgaWarningAccessible = Color(0xFF9C5E00)    // light-theme warning amber: 4.7:1 on cards, 5.2:1 on white
 val VirgaError = Color(0xFFBA1A1A)
 
 // Dark-theme primary (lighter variant for contrast on dark surfaces)
