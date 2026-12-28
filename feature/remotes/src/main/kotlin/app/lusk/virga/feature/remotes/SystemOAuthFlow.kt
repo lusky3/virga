@@ -108,10 +108,7 @@ internal class SystemOAuthFlow(
         // runtime-unregisterable BYO-Google scheme; a null result means the flow was
         // refused and the user-facing message is already set.
         val redirectUri = resolveRedirectUri(provider, clientId, override)
-        if (redirectUri == null) {
-            failStart(remoteName, isReauth)
-            return
-        }
+            ?: return failStart(remoteName, isReauth)
         val pending = OAuthTokenExchanger.PendingAuth(
             provider = provider,
             // Opaque CSRF nonce from the same SecureRandom generator as the verifier.
