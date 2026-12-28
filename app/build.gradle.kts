@@ -185,15 +185,15 @@ android {
     flavorDimensions += "distribution"
     productFlavors {
         // GitHub sideload (per-ABI APKs). Full filesystem/SD-card access, BYO OAuth,
-        // the GitHub-Releases self-update check, and opt-OUT crash reporting (Sentry
-        // compiled in; on by default, disclosed + toggleable at first launch).
+        // the GitHub-Releases self-update check, and opt-IN crash reporting (Sentry
+        // compiled in; off until the user turns it on after seeing the explanation).
         create("github") {
-            // Crash reporting present; default enabled (opt-out) for this direct channel.
+            // Crash reporting present; off by default (opt-in) in every flavor.
             distribution(
                 sdcardAccess = true,
                 updateCheck = enableUpdateCheck,
                 crashAvailable = true,
-                crashDefaultOn = true,
+                crashDefaultOn = false,
                 watchdogAvailable = true,
             )
         }

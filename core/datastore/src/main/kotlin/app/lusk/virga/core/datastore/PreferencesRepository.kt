@@ -111,7 +111,10 @@ class PreferencesRepository @Inject constructor(
         val SHOW_ADVANCED = booleanPreferencesKey("show_advanced_options")
         val WATCHDOG = booleanPreferencesKey("watchdog_enabled")
         val LAST_SEEN_CHANGELOG = intPreferencesKey("last_seen_changelog_version_code")
-        val CRASH_REPORTING = booleanPreferencesKey("crash_reporting_enabled")
+        // New key (was "crash_reporting_enabled"): earlier versions saved "on" when the
+        // user tapped Skip without being asked, so those stored values can't be trusted.
+        // Reading a fresh key makes every existing install start at off.
+        val CRASH_REPORTING = booleanPreferencesKey("crash_reporting_consent_v2")
         val APP_LOCK = booleanPreferencesKey("app_lock_enabled")
         val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
         val QUIET_HOURS_START = intPreferencesKey("quiet_hours_start_minutes")

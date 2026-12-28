@@ -24,7 +24,21 @@ internal data class PageIndices(
     val battery: Int,
     val notif: Int,
 ) {
-    fun isPermissionPage(page: Int) = page == storage || page == battery || page == notif
+    fun isPermissionPage(page: Int) = page >= 0 && (page == storage || page == battery || page == notif)
+}
+
+/**
+ * Pager positions for the permission pages. The storage page exists only where the
+ * all-files permission can be requested ([storagePresent], `SDCARD_ACCESS_AVAILABLE`:
+ * github/fdroid), so on the Play build it is -1 and the pager skips it. The notification
+ * page exists on API 33+ ([notifPresent]).
+ */
+internal fun computePageIndices(storagePresent: Boolean, notifPresent: Boolean): PageIndices {
+    var next = 1
+    val storage = if (storagePresent) next++ else -1
+    val battery = next++
+    val notif = if (notifPresent) next else -1
+    return PageIndices(storage = storage, battery = battery, notif = notif)
 }
 
 /** True when POST_NOTIFICATIONS is granted (always true below API 33). */
@@ -56,10 +70,11 @@ internal fun pageIsSatisfied(
     storageGranted: Boolean,
     batteryExempt: Boolean,
     notifGranted: Boolean,
-): Boolean = when (page) {
-    indices.storage -> storageGranted
-    indices.battery -> batteryExempt
-    indices.notif -> notifGranted
+): Boolean = when {
+    page < 0 -> true
+    page == indices.storage -> storageGranted
+    page == indices.battery -> batteryExempt
+    page == indices.notif -> notifGranted
     else -> true
 }
 
@@ -69,8 +84,14 @@ internal fun permissionActionLabel(
     page: Int,
     indices: PageIndices,
 ): String? = when {
-    !willLaunchIntent -> null
-    page == indices.storage -> stringResource(R.string.onboarding_btn_open_storage_settings)
+    !willLaunchIntent || page < 0 -> null
+    page == indices.storage -> stringResource(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            R.string.onboarding_btn_open_storage_settings
+        } else {
+            R.string.onboarding_btn_allow_storage
+        },
+    )
     page == indices.battery -> stringResource(R.string.onboarding_btn_open_battery_settings)
     page == indices.notif -> stringResource(R.string.onboarding_btn_open_notif_settings)
     else -> null
@@ -82,9 +103,9 @@ internal fun launchPermissionRequest(
     context: Context,
     requestStorage: (String) -> Unit,
     requestNotif: (String) -> Unit,
-): Boolean = when (page) {
-    indices.storage -> requestStorageAccess(context, requestStorage)
-    indices.battery -> openBatterySettings(context)
+): Boolean = when {
+    page == indices.storage -> requestStorageAccess(context, requestStorage)
+    page == indices.battery -> openBatterySettings(context)
     else -> {
         // Notifications page (API 33+).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

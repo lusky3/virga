@@ -23,8 +23,8 @@ import javax.inject.Singleton
  * Privacy posture: `sendDefaultPii = false` (no IP/device identifiers); the PII-bearing
  * auto-breadcrumb integrations (system-event, network) are disabled; and a
  * `beforeSend` + `beforeBreadcrumb` pair runs [redact] over the channels that can carry
- * the data the app keeps off-device (tokens, `content://`/filesystem paths, remote
- * names): event message (template + formatted + params), exception values, exception
+ * the data the app keeps off-device (tokens, passwords, `content://`/filesystem paths;
+ * remote names are NOT reliably removed, so no UI text may claim they are): event message (template + formatted + params), exception values, exception
  * stack-frame paths (with captured locals dropped), and breadcrumb messages + string
  * data. Anything not enumerated here is not guaranteed scrubbed — keep that in mind
  * before adding `setExtra`/`setTag`/manual breadcrumbs carrying sensitive strings.

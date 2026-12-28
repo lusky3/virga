@@ -6,6 +6,7 @@
     <string name="onboarding_btn_back">Back</string>
     <string name="onboarding_btn_skip">Skip</string>
     <string name="onboarding_btn_next">Next</string>
+    <string name="onboarding_btn_continue_without">Continue without</string>
     <string name="onboarding_btn_get_started">Get started</string>
 
     <!-- OnboardingScreen — status hints -->
@@ -24,17 +25,17 @@
     <string name="onboarding_welcome_body_foss">Sync your phone\'s storage — including the SD card — to cloud providers using a bundled rclone engine. No tracking, no accounts, just sync.</string>
     <string name="onboarding_welcome_body_play">Sync your phone\'s storage to cloud providers using a bundled rclone engine. No tracking, no accounts, just sync. (SD-card access may be restricted on the Play Store build.)</string>
     <string name="onboarding_storage_title">Storage access</string>
-    <string name="onboarding_storage_body_foss">Virga needs filesystem access to sync your local folders. On Android 11+ this is the \"All files access\" permission; below that it\'s the standard storage permission. Tap Next to grant access.</string>
-    <string name="onboarding_storage_body_play">Virga reads files from the standard media folders the system exposes to apps. Picking individual folders may prompt for additional access. Tap Next to continue.</string>
+    <string name="onboarding_storage_body_foss">Virga needs filesystem access to sync your local folders. On Android 11+ this is the \"All files access\" permission; below that it\'s the standard storage permission. Tap Open storage settings to grant access, or continue without it (Virga can then only reach folders Android lets it open).</string>
     <string name="onboarding_battery_title">Keep syncing in the background</string>
-    <string name="onboarding_battery_body">Some manufacturers aggressively kill background apps, which can stop scheduled syncs. Tap Next, then choose \"Allow\" when Android asks whether to let Virga keep running in the background. Android\'s prompt mentions battery use, but allowing it is what keeps your scheduled syncs from being killed. See dontkillmyapp.com for device-specific tips.</string>
+    <string name="onboarding_battery_body">Some manufacturers aggressively kill background apps, which can stop scheduled syncs. Tap Open battery settings, then choose \"Allow\" when Android asks whether to let Virga keep running in the background. Android\'s prompt mentions battery use, but allowing it is what keeps your scheduled syncs from being killed. See dontkillmyapp.com for device-specific tips.</string>
+    <string name="onboarding_battery_body_play">Some manufacturers aggressively kill background apps, which can stop scheduled syncs. Tap Open battery settings, find Virga in the list and set it to \"Don\'t optimize\" (the wording differs between phones). You can continue without this, but scheduled syncs may stop running in the background. See dontkillmyapp.com for device-specific tips.</string>
     <string name="onboarding_battery_needed">Battery optimization not yet disabled.</string>
     <!-- OnboardingScreen — notifications rationale page (API 33+) -->
     <string name="onboarding_notif_title">Stay informed</string>
-    <string name="onboarding_notif_body">Virga shows a small progress notification while a sync is running so you can see it in the status bar and cancel it if needed. Tap Next to allow notifications, or skip — syncs will still run silently.</string>
+    <string name="onboarding_notif_body">Virga shows a small progress notification while a sync is running so you can see it in the status bar and cancel it if needed. Tap Allow notifications, or continue without — syncs will still run silently.</string>
     <!-- Crash-reporting consent (github/play builds only; fdroid ships no telemetry). -->
     <string name="onboarding_crash_title">Help improve Virga</string>
-    <string name="onboarding_crash_body">Virga can send anonymous crash reports so bugs get fixed faster. Reports are scrubbed of file paths, remote and folder names, and tokens before they leave your device — and nothing is sent unless this is on. You can change it anytime in Settings.</string>
+    <string name="onboarding_crash_body">Virga can send anonymous crash reports so bugs get fixed faster. Before a report leaves your device, Virga removes tokens, passwords and local file paths from it, but it can\'t promise that every account or folder name is removed. Nothing is sent unless you turn this on. You can change it anytime in Settings.</string>
     <string name="onboarding_crash_toggle_label">Send anonymous crash reports</string>
     <string name="onboarding_first_remote_title">Add your first cloud account</string>
     <!-- beg-01: define "remote" and "sync task" in plain language before using them -->
@@ -51,6 +52,7 @@
 
     <!-- OnboardingScreen — accessibility labels for permission action buttons (a11y-05) -->
     <string name="onboarding_btn_open_storage_settings">Open storage settings</string>
+    <string name="onboarding_btn_allow_storage">Allow storage access</string>
     <string name="onboarding_btn_open_battery_settings">Open battery settings</string>
     <string name="onboarding_btn_open_notif_settings">Allow notifications</string>
 

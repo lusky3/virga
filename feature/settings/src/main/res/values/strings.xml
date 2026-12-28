@@ -28,7 +28,7 @@
     <string name="settings_watchdog_hint">Runs a persistent background service with a quiet ongoing notification so scheduled syncs aren\'t killed on aggressive devices. Uses a little extra battery — leave off unless your syncs keep getting skipped.</string>
     <string name="settings_section_privacy">Privacy</string>
     <string name="settings_toggle_crash_reporting">Send crash reports</string>
-    <string name="settings_crash_reporting_hint">Off by default. When on, anonymous crash reports (stack traces with file paths, remote names, and tokens stripped out) are sent to help fix bugs. No file contents, accounts, or sync data are ever sent.</string>
+    <string name="settings_crash_reporting_hint">Off by default. When on, anonymous crash reports (stack traces with tokens, passwords and local file paths removed) are sent to help fix bugs. Account or folder names may still appear in an error message. No file contents, accounts, or sync data are ever sent.</string>
     <string name="settings_item_your_stats">Your stats</string>
     <string name="settings_item_whats_new">What\'s new</string>
     <string name="settings_section_help_about">Help &amp; About</string>
