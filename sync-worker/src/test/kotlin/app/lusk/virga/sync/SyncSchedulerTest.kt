@@ -464,7 +464,7 @@ class SyncSchedulerTest {
 
         runBlocking { scheduler.schedule(calendarTask(id = 95, daysMask = 0x7F, hour = 3, minute = 0)) }
 
-        assertThat(workManager.getWorkInfoById(running.id).get().state).isEqualTo(WorkInfo.State.RUNNING)
+        assertThat(workManager.getWorkInfoById(running.id).get()!!.state).isEqualTo(WorkInfo.State.RUNNING)
         assertThat(alive()).hasSize(2)
     }
 
