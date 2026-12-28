@@ -297,6 +297,27 @@ class SyncWorkerTest {
     }
 
     @Test
+    fun supersededPeriodicRun_endsWithoutSyncing() = runBlocking {
+        val task = SyncTask(
+            id = TASK_ID,
+            name = "test",
+            sourcePath = "content://tree/source",
+            remoteName = "gdrive",
+            remotePath = "/Backup",
+            direction = SyncDirection.UPLOAD,
+            intervalMinutes = null,
+            enabled = true,
+        )
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        every { scheduler.cancelIfSuperseded(task, any()) } returns true
+
+        val result = buildWorker().doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+        coVerify(exactly = 0) { historyRepository.startRun(any()) }
+    }
+
+    @Test
     fun anotherRunInFlight_manualRun_doesNotReenqueueCalendar() = runBlocking {
         // A manual "_now" run must NOT re-arm the calendar: only the scheduled worker
         // owns that cadence. If both re-armed, the both-skip TOCTOU window would queue

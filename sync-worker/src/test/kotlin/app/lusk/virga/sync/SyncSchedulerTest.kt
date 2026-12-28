@@ -608,6 +608,29 @@ class SyncSchedulerTest {
     }
 
     @Test
+    fun calendarRunWithoutADueTag_isReplacedAsStale() {
+        val task = calendarTask(id = 121, daysMask = 0x7F, hour = 2, minute = 0)
+        val untagged = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>()
+            .addTag("cal:121").setInitialDelay(1, java.util.concurrent.TimeUnit.HOURS).build()
+        workManager.enqueueUniqueWork("sync_task_121_at_old", androidx.work.ExistingWorkPolicy.KEEP, untagged)
+            .result.get()
+
+        runBlocking { scheduler.schedule(task) }
+
+        assertThat(workManager.getWorkInfoById(untagged.id).get()!!.state).isEqualTo(WorkInfo.State.CANCELLED)
+    }
+
+    @Test
+    fun cancelIfSuperseded_calendarOccurrence_isNotCancelled() {
+        val task = calendarTask(id = 122, daysMask = 0x7F, hour = 2, minute = 0)
+        runBlocking { scheduler.schedule(task) }
+        val occurrence = allSyncWork().single()
+
+        assertThat(scheduler.cancelIfSuperseded(task.copy(scheduleDaysMask = 0, intervalMinutes = null), occurrence.id))
+            .isFalse()
+    }
+
+    @Test
     fun dueCalendarRunWaitingForWifi_survivesCancelRun() {
         val task = calendarTask(id = 111, daysMask = 0x7F, hour = 2, minute = 0)
         val (waiting, dueMs) = scheduleAtFixedClock(task)

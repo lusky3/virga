@@ -35,8 +35,9 @@ internal fun WorkManager.runningWorkFor(taskId: Long): List<WorkInfo> {
     return (tagged + legacy).distinctBy { it.id }.filter { it.state == WorkInfo.State.RUNNING }
 }
 
-/** Due time (epoch ms) encoded in an occurrence key, or null if it has none. */
-internal fun occurrenceDueMs(occurrenceKey: String): Long? = occurrenceKey.substringBefore('-').toLongOrNull()
+/** Due time (epoch ms) encoded in an occurrence key; a key without one is never "already due". */
+internal fun occurrenceDueMs(occurrenceKey: String): Long =
+    occurrenceKey.substringBefore('-').toLongOrNull() ?: Long.MAX_VALUE
 
 /** Settings signature encoded in an occurrence key (everything after the due time). */
 internal fun occurrenceSignature(occurrenceKey: String): String = occurrenceKey.substringAfter('-', "")
@@ -71,13 +72,12 @@ internal fun WorkManager.cancelStaleOccurrences(
 }
 
 private fun WorkInfo.dueMs(): Long =
-    occurrenceDueMs(tags.firstOrNull { it.startsWith(OCCURRENCE_PREFIX) }.orEmpty().removePrefix(OCCURRENCE_PREFIX)) ?: 0L
+    occurrenceDueMs(tags.firstOrNull { it.startsWith(OCCURRENCE_PREFIX) }.orEmpty().removePrefix(OCCURRENCE_PREFIX))
 
 /** True if this is an occurrence already due at [nowMs] whose settings signature is [signature]. */
 private fun WorkInfo.isDueWaitingWith(signature: String, nowMs: Long): Boolean {
     val key = tags.firstOrNull { it.startsWith(OCCURRENCE_PREFIX) }.orEmpty().removePrefix(OCCURRENCE_PREFIX)
-    val due = occurrenceDueMs(key) ?: Long.MAX_VALUE
-    return due <= nowMs && occurrenceSignature(key) == signature
+    return occurrenceDueMs(key) <= nowMs && occurrenceSignature(key) == signature
 }
 
 private const val OCCURRENCE_PREFIX = "due:"
