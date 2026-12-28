@@ -294,21 +294,29 @@ class AddAccountFlowsComposeTest {
         composeRule.onNodeWithText("Add a cloud account").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Name").performTextInput("my-sftp")
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("SFTP").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("host").performTextInput("files.example.org")
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("pass").performTextInput("EXAMPLE_CRED_ROTATE")
         composeRule.waitForIdle()
+
+        assertThat(vm.uiState.value.addDraft.name).isEqualTo("my-sftp")
+        assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
+        assertThat(vm.uiState.value.addDraft.typedValues["pass"]).isEqualTo("EXAMPLE_CRED_ROTATE")
 
         // Simulate device rotation.
         rotationCount++
         composeRule.waitForIdle()
 
+        assertThat(vm.uiState.value.addSheetOpen).isTrue()
+        assertThat(vm.uiState.value.addDraft.name).isEqualTo("my-sftp")
+        assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
+        assertThat(vm.uiState.value.addDraft.typedValues["pass"]).isEqualTo("EXAMPLE_CRED_ROTATE")
         composeRule.onNodeWithText("Create").assertIsDisplayed()
         composeRule.onNodeWithText("my-sftp").assertIsDisplayed()
         composeRule.onNodeWithText("files.example.org").assertIsDisplayed()
-        assertThat(vm.uiState.value.addSheetOpen).isTrue()
-        assertThat(vm.uiState.value.addDraft.typedValues["pass"]).isEqualTo("EXAMPLE_CRED_ROTATE")
     }
 
     // --- Saved state must never receive any secret field -------------------------
