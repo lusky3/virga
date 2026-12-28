@@ -62,6 +62,17 @@ open class SyncWorker @AssistedInject constructor(
     private val notifications = SyncNotifications(appContext)
 
     override suspend fun doWork(): Result {
+        val result = runSync()
+        // Last step, after the outcome is final: a periodic run that outlived an edit to
+        // a calendar or to manual-only must not be re-enqueued by WorkManager.
+        if (!inputData.getBoolean(KEY_MANUAL, false)) {
+            val taskId = inputData.getLong(KEY_TASK_ID, -1L)
+            if (taskId > 0) runCatching { scheduler.settleAfterRun(taskId) }
+        }
+        return result
+    }
+
+    private suspend fun runSync(): Result {
         val taskId = inputData.getLong(KEY_TASK_ID, -1L)
         if (taskId <= 0) return Result.failure()
         // A manual ("_now") run never re-arms the calendar: only the scheduled worker owns it.
@@ -485,7 +496,7 @@ open class SyncWorker @AssistedInject constructor(
         if (task.scheduleDaysMask == 0 || !task.enabled) return
         // A swallowed failure here means the calendar task silently never runs
         // again — log it so the drop is at least diagnosable.
-        runCatching { scheduler.schedule(task) }
+        runCatching { scheduler.schedule(task, afterMs = inputData.getLong(KEY_DUE_MS, 0L)) }
             .onFailure { Log.w(TAG, "Failed to re-enqueue calendar schedule for task ${task.id}", it) }
     }
 
@@ -765,6 +776,8 @@ open class SyncWorker @AssistedInject constructor(
         // Set by SyncScheduler.syncNow: marks the manual "_now" run so it never
         // re-arms the calendar (only the scheduled worker owns that cadence).
         const val KEY_MANUAL = "manual"
+        /** Due time (epoch ms) of a calendar occurrence, so its re-arm lands after it. */
+        const val KEY_DUE_MS = "due_ms"
         const val UNIQUE_PREFIX = "sync_task_"
         private const val TAG = "SyncWorker"
         // Retain ~30 days of sync history; older runs are pruned each invocation.

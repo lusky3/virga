@@ -445,6 +445,7 @@ class SyncSchedulerTest {
     fun calendar_repeatedScheduling_keepsExactlyOneOccurrence() {
         // Retries, watchdog heartbeats and app starts all call schedule() again.
         val task = calendarTask(id = 93, daysMask = 0x7F, hour = 2, minute = 0)
+        coEvery { dao.getScheduled() } returns listOf(calendarEntity(task))
 
         repeat(5) { runBlocking { scheduler.schedule(task) } }
         runBlocking { scheduler.rescheduleAll() }
@@ -558,6 +559,142 @@ class SyncSchedulerTest {
         runBlocking { scheduler.rescheduleAll() }
 
         assertThat(alive().single().periodicityInfo).isNotNull()
+    }
+
+    private fun calendarEntity(task: SyncTask) = SyncTaskEntity(
+        id = task.id, name = task.name, sourcePath = task.sourcePath, remoteName = task.remoteName,
+        remotePath = task.remotePath, direction = task.direction, intervalMinutes = task.intervalMinutes,
+        scheduleDaysMask = task.scheduleDaysMask, scheduleHour = task.scheduleHour,
+        scheduleMinute = task.scheduleMinute, wifiOnly = task.wifiOnly,
+    )
+
+    /** Schedules [task] with the clock at a fixed time and returns its occurrence and due time. */
+    private fun scheduleAtFixedClock(task: SyncTask): Pair<WorkInfo, Long> {
+        val t0 = System.currentTimeMillis()
+        scheduler.nowMs = { t0 }
+        runBlocking { scheduler.schedule(task) }
+        val occurrence = allSyncWork().single()
+        return occurrence to t0 + occurrence.initialDelayMillis
+    }
+
+    @Test
+    fun dueCalendarRunWaitingForWifi_survivesRescheduleAll() {
+        val task = calendarTask(id = 110, daysMask = 0x7F, hour = 2, minute = 0)
+        val (waiting, dueMs) = scheduleAtFixedClock(task)
+        coEvery { dao.getScheduled() } returns listOf(calendarEntity(task))
+        scheduler.nowMs = { dueMs + 5 * 60_000 }
+
+        runBlocking { scheduler.rescheduleAll() }
+
+        assertThat(workManager.getWorkInfoById(waiting.id).get()!!.state).isEqualTo(WorkInfo.State.ENQUEUED)
+        assertThat(alive()).hasSize(2)
+    }
+
+    @Test
+    fun dueCalendarRunWaitingForWifi_survivesCancelRun() {
+        val task = calendarTask(id = 111, daysMask = 0x7F, hour = 2, minute = 0)
+        val (waiting, dueMs) = scheduleAtFixedClock(task)
+        stubTask(task)
+        scheduler.nowMs = { dueMs + 5 * 60_000 }
+
+        runBlocking { scheduler.cancelRun(111) }
+
+        assertThat(workManager.getWorkInfoById(waiting.id).get()!!.state).isEqualTo(WorkInfo.State.ENQUEUED)
+    }
+
+    @Test
+    fun dueCalendarRunWaitingForWifi_isReplacedByAnEdit() {
+        val task = calendarTask(id = 112, daysMask = 0x7F, hour = 2, minute = 0)
+        val (waiting, dueMs) = scheduleAtFixedClock(task)
+        scheduler.nowMs = { dueMs + 5 * 60_000 }
+
+        runBlocking { scheduler.schedule(task.copy(wifiOnly = false)) }
+
+        assertThat(workManager.getWorkInfoById(waiting.id).get()!!.state).isEqualTo(WorkInfo.State.CANCELLED)
+        assertThat(alive().map { it.constraints.requiredNetworkType }).containsExactly(NetworkType.CONNECTED)
+    }
+
+    @Test
+    fun cancelledIntervalRun_isNotBroughtForwardByReschedule() {
+        blockWorkers = true
+        val task = task(id = 113, intervalMinutes = 60)
+        stubTask(task)
+        coEvery { dao.getScheduled() } returns listOf(scheduledEntity(id = 113, intervalMinutes = 60))
+        runBlocking { scheduler.schedule(task) }
+        startAndAwaitRunning(allSyncWork().single().id)
+        runBlocking { scheduler.cancelRun(113) }
+
+        runBlocking { scheduler.rescheduleAll() }
+
+        val next = alive().single()
+        assertThat(next.state).isEqualTo(WorkInfo.State.ENQUEUED)
+        assertThat(next.initialDelayMillis).isAtLeast(60L * 60 * 1000)
+    }
+
+    @Test
+    fun intervalToCalendar_whileRunning_periodicWorkEndsWithTheRun() {
+        blockWorkers = true
+        runBlocking { scheduler.schedule(task(id = 114, intervalMinutes = 30)) }
+        val running = allSyncWork().single()
+        startAndAwaitRunning(running.id)
+        val calendar = calendarTask(id = 114, daysMask = 0x7F, hour = 2, minute = 0)
+        runBlocking { scheduler.schedule(calendar) }
+        assertThat(workManager.getWorkInfoById(running.id).get()!!.state).isEqualTo(WorkInfo.State.RUNNING)
+        stubTask(calendar)
+
+        runBlocking { scheduler.settleAfterRun(114) }
+
+        awaitState(running.id, WorkInfo.State.CANCELLED)
+        assertThat(alive().map { it.tags }.single()).contains("cal:114")
+    }
+
+    @Test
+    fun changeToManualOnly_whileRunning_doesNotStopTheRun() {
+        blockWorkers = true
+        runBlocking { scheduler.schedule(task(id = 115, intervalMinutes = 30)) }
+        val running = allSyncWork().single()
+        startAndAwaitRunning(running.id)
+
+        runBlocking { scheduler.schedule(task(id = 115, intervalMinutes = null)) }
+
+        assertThat(workManager.getWorkInfoById(running.id).get()!!.state).isEqualTo(WorkInfo.State.RUNNING)
+    }
+
+    @Test
+    fun changeToManualOnly_whileIdle_removesTheSchedule() {
+        runBlocking { scheduler.schedule(task(id = 116, intervalMinutes = 30)) }
+
+        runBlocking { scheduler.schedule(task(id = 116, intervalMinutes = null)) }
+
+        assertThat(alive()).isEmpty()
+    }
+
+    @Test
+    fun calendarRunWakingEarly_stillQueuesTheNextOccurrence() {
+        blockWorkers = true
+        val task = calendarTask(id = 117, daysMask = 0x7F, hour = 2, minute = 0)
+        val (occurrence, dueMs) = scheduleAtFixedClock(task)
+        startAndAwaitRunning(occurrence.id)
+        // The run wakes half a second before its own due time and re-arms from there.
+        scheduler.nowMs = { dueMs - 500 }
+
+        runBlocking { scheduler.schedule(task, afterMs = dueMs) }
+
+        assertThat(alive()).hasSize(2)
+    }
+
+    @Test
+    fun runStartedByTheOldVersion_isFoundAndCancelled() {
+        blockWorkers = true
+        val legacy = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>().build()
+        workManager.enqueueUniqueWork("sync_task_118", androidx.work.ExistingWorkPolicy.KEEP, legacy).result.get()
+        startAndAwaitRunning(legacy.id)
+        stubTask(task(id = 118, intervalMinutes = null))
+        assertThat(workManager.runningWorkFor(118).map { it.id }).containsExactly(legacy.id)
+
+        runBlocking { scheduler.cancelRun(118) }
+
+        awaitState(legacy.id, WorkInfo.State.CANCELLED)
     }
 
     private fun calendarTask(id: Long, daysMask: Int, hour: Int, minute: Int) = SyncTask(

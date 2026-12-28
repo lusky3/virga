@@ -133,14 +133,37 @@ class SyncScheduler @Inject constructor(
      * plain interval. Calendar runs are one-shots; [SyncWorker] arms the next one when
      * a run starts, since WorkManager periodic work can't target a time-of-day.
      */
-    suspend fun schedule(task: SyncTask) {
+    suspend fun schedule(task: SyncTask, afterMs: Long = 0L) {
         val interval = task.intervalMinutes
         when {
             !task.enabled -> cancel(task.id)
-            task.scheduleDaysMask != 0 -> scheduleCalendar(task)
+            task.scheduleDaysMask != 0 -> scheduleCalendar(task, afterMs)
             interval != null -> schedulePeriodic(task, interval, afterCancel = false)
-            else -> cancel(task.id)
+            else -> dropSchedule(task.id)
         }
+    }
+
+    /**
+     * A task that is still enabled but no longer scheduled loses its schedule, not its
+     * runs: a sync in progress (or a manual one) is left to finish.
+     */
+    private fun dropSchedule(taskId: Long) {
+        workManager.cancelStaleOccurrences(taskId, keepKey = null, keepRetrying = false)
+        dropPeriodicUnlessRunning(taskId)
+    }
+
+    /**
+     * Called by a scheduled run when it ends. If the task was edited to a calendar or to
+     * manual-only while this run was in progress, WorkManager would re-enqueue the old
+     * periodic work as soon as the run ends, so it is removed here.
+     */
+    suspend fun settleAfterRun(taskId: Long) {
+        val task = taskRepository.getTask(taskId) ?: return
+        val stillPeriodic = task.scheduleDaysMask == 0 && task.intervalMinutes != null
+        if (!task.enabled || stillPeriodic) return
+        workManager.getWorkInfosForUniqueWork(uniqueName(taskId)).get()
+            .filter { it.periodicityInfo != null && !it.state.isFinished }
+            .forEach { workManager.cancelWorkById(it.id) }
     }
 
     /**
@@ -150,14 +173,21 @@ class SyncScheduler @Inject constructor(
      */
     private fun schedulePeriodic(task: SyncTask, interval: Int, afterCancel: Boolean) {
         // A task switched from a calendar to an interval must not keep its old occurrence.
-        workManager.cancelStaleOccurrences(task.id, keepKey = null)
+        workManager.cancelStaleOccurrences(task.id, keepKey = null, keepRetrying = false)
         val effectiveMinutes = interval.coerceAtLeast(MIN_INTERVAL_MINUTES)
         val policy = if (task.backoffExponential) BackoffPolicy.EXPONENTIAL else BackoffPolicy.LINEAR
+        // UPDATE keeps the existing enqueue time, so a new request with no delay would be
+        // due at once if the old one was still waiting out a delay. Carry that delay over:
+        // re-registering must never bring a run forward.
+        val keptDelayMs = if (afterCancel) 0L else existingPeriodicDelayMs(task.id)
         val request = PeriodicWorkRequestBuilder<SyncWorker>(
             effectiveMinutes.toLong(), TimeUnit.MINUTES,
         )
             .addTag(taskTag(task.id))
-            .apply { if (afterCancel) setInitialDelay(effectiveMinutes.toLong(), TimeUnit.MINUTES) }
+            .apply {
+                if (afterCancel) setInitialDelay(effectiveMinutes.toLong(), TimeUnit.MINUTES)
+                else if (keptDelayMs > 0) setInitialDelay(keptDelayMs, TimeUnit.MILLISECONDS)
+            }
             .setConstraints(task.toConstraints())
             .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to task.id))
             .setBackoffCriteria(policy, task.backoffSeconds, TimeUnit.SECONDS)
@@ -171,37 +201,52 @@ class SyncScheduler @Inject constructor(
         )
     }
 
+    private fun existingPeriodicDelayMs(taskId: Long): Long =
+        runCatching { workManager.getWorkInfosForUniqueWork(uniqueName(taskId)).get() }
+            .getOrDefault(emptyList())
+            .filter { it.periodicityInfo != null && !it.state.isFinished }
+            .maxOfOrNull { it.initialDelayMillis } ?: 0L
+
     /**
      * Arms the next calendar occurrence as a one-shot with its own unique name (task id
      * plus due time and constraints) and enqueues it with KEEP, so calling this any
      * number of times (worker start, heartbeat, boot, edits) is harmless. Other
      * not-yet-started occurrences of the task are cancelled, so an edit moves the
-     * schedule instead of adding to it. Nothing here touches a running sync, and
+     * schedule instead of adding to it, except one that is already due and still
+     * matches the task's settings: that one is waiting for Wi-Fi, charging or storage. Nothing here touches a running sync, and
      * occurrences are never dependents of each other, so a failed run can't end the
      * schedule. The occurrence is shifted past the quiet-hours blackout if enabled.
      */
-    private suspend fun scheduleCalendar(task: SyncTask) {
+    private suspend fun scheduleCalendar(task: SyncTask, afterMs: Long = 0L) {
         val now = nowMs()
         val zone = ZoneId.systemDefault()
-        val rawNextMs = computeNextCalendarMs(task, now, zone)
+        // [afterMs] is the due time of the run that is arming this one. A run that wakes
+        // slightly early must still queue an occurrence after its own, not its own again.
+        val rawNextMs = computeNextCalendarMs(task, maxOf(now, afterMs), zone)
         if (rawNextMs <= now) return
         val nextMs = applyQuietHours(rawNextMs, zone)
         val calPolicy = if (task.backoffExponential) BackoffPolicy.EXPONENTIAL else BackoffPolicy.LINEAR
         val constraints = task.toConstraints()
         // The key includes the settings baked into the request, so editing them (not
         // just the time) replaces the queued occurrence rather than keeping a stale one.
-        val key = "$nextMs-${task.wifiOnly}-${task.requiresCharging}-${calPolicy.ordinal}-${task.backoffSeconds}"
+        val signature = "${task.wifiOnly}-${task.requiresCharging}-${calPolicy.ordinal}-${task.backoffSeconds}" +
+            "-${task.scheduleDaysMask}-${task.scheduleTimes.hashCode()}-${task.scheduleHour}-${task.scheduleMinute}"
+        val key = "$nextMs-$signature"
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setInitialDelay(nextMs - now, TimeUnit.MILLISECONDS)
             .setConstraints(constraints)
             .addTag(taskTag(task.id))
             .addTag(calendarTag(task.id))
             .addTag(occurrenceTag(key))
-            .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to task.id))
+            .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to task.id, SyncWorker.KEY_DUE_MS to nextMs))
             .setBackoffCriteria(calPolicy, task.backoffSeconds, TimeUnit.SECONDS)
             .build()
         workManager.enqueueUniqueWork(occurrenceName(task.id, key), ExistingWorkPolicy.KEEP, request)
-        workManager.cancelStaleOccurrences(task.id, keepKey = key)
+        // An occurrence that is already due and still matches the task is only waiting for
+        // its constraints; it must survive re-arming (app start, boot, heartbeat, cancel).
+        workManager.cancelStaleOccurrences(
+            task.id, keepKey = key, keepDueSignature = signature, nowMs = now,
+        )
         // A task switched from an interval to a calendar must not keep its periodic work.
         // Skipped while that work is running so rescheduling never interrupts a sync.
         dropPeriodicUnlessRunning(task.id)

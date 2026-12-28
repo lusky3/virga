@@ -24,24 +24,56 @@ internal fun occurrenceTag(occurrenceKey: String): String = "due:$occurrenceKey"
 internal fun occurrenceName(taskId: Long, occurrenceKey: String): String =
     SyncWorker.UNIQUE_PREFIX + taskId + "_at_" + occurrenceKey
 
-/** Every WorkInfo of [taskId] that is RUNNING right now, whatever its unique name. */
-internal fun WorkManager.runningWorkFor(taskId: Long): List<WorkInfo> =
-    runCatching { getWorkInfosByTag(taskTag(taskId)).get() }
+/**
+ * Every WorkInfo of [taskId] that is RUNNING right now, whatever its unique name. Runs
+ * started by the old version carry no task tag, so the bare unique name is read too.
+ */
+internal fun WorkManager.runningWorkFor(taskId: Long): List<WorkInfo> {
+    val tagged = runCatching { getWorkInfosByTag(taskTag(taskId)).get() }.getOrDefault(emptyList())
+    val legacy = runCatching { getWorkInfosForUniqueWork(SyncWorker.UNIQUE_PREFIX + taskId).get() }
         .getOrDefault(emptyList())
-        .filter { it.state == WorkInfo.State.RUNNING }
+    return (tagged + legacy).distinctBy { it.id }.filter { it.state == WorkInfo.State.RUNNING }
+}
+
+/** Due time (epoch ms) encoded in an occurrence key, or null if it has none. */
+internal fun occurrenceDueMs(occurrenceKey: String): Long? = occurrenceKey.substringBefore('-').toLongOrNull()
+
+/** Settings signature encoded in an occurrence key (everything after the due time). */
+internal fun occurrenceSignature(occurrenceKey: String): String = occurrenceKey.substringAfter('-', "")
 
 /**
  * Cancels the not-yet-started calendar occurrences of [taskId], except the one
- * carrying [keepKey]. A run waiting to retry (ENQUEUED with attempts already made)
- * is left alone so re-arming never drops it; a RUNNING one is never touched.
+ * carrying [keepKey]. A RUNNING one is never touched. A run waiting to retry (ENQUEUED
+ * with attempts already made) is left alone when [keepRetrying] is true, so re-arming
+ * never drops it.
+ *
+ * An occurrence that is already due at [nowMs] and carries [keepDueSignature] is kept
+ * too: it is only waiting for Wi-Fi, charging or storage, and re-arming must not turn
+ * it into a skipped backup. An edit changes the signature, so it still replaces it.
  */
-internal fun WorkManager.cancelStaleOccurrences(taskId: Long, keepKey: String?) {
+internal fun WorkManager.cancelStaleOccurrences(
+    taskId: Long,
+    keepKey: String?,
+    keepDueSignature: String? = null,
+    nowMs: Long = 0L,
+    keepRetrying: Boolean = true,
+) {
     val keep = keepKey?.let(::occurrenceTag)
     getWorkInfosByTag(calendarTag(taskId)).get()
         .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
-        .filter { it.runAttemptCount == 0 && (keep == null || keep !in it.tags) }
+        .filter { !keepRetrying || it.runAttemptCount == 0 }
+        .filter { keep == null || keep !in it.tags }
+        .filterNot { keepDueSignature != null && it.isDueWaitingWith(keepDueSignature, nowMs) }
         .forEach { cancelWorkById(it.id) }
 }
+
+private fun WorkInfo.isDueWaitingWith(signature: String, nowMs: Long): Boolean {
+    val key = tags.firstOrNull { it.startsWith(OCCURRENCE_PREFIX) }?.removePrefix(OCCURRENCE_PREFIX) ?: return false
+    val due = occurrenceDueMs(key) ?: return false
+    return due <= nowMs && occurrenceSignature(key) == signature
+}
+
+private const val OCCURRENCE_PREFIX = "due:"
 
 /**
  * Removes calendar work queued by the old scheme under the bare `sync_task_<id>`
