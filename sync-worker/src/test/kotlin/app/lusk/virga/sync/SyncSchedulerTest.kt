@@ -377,10 +377,10 @@ class SyncSchedulerTest {
     private fun awaitState(id: java.util.UUID, state: WorkInfo.State) {
         val deadline = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < deadline) {
-            if (workManager.getWorkInfoById(id).get().state == state) return
+            if (workManager.getWorkInfoById(id).get()!!.state == state) return
             Thread.sleep(25)
         }
-        throw AssertionError("Work $id never reached $state: ${workManager.getWorkInfoById(id).get().state}")
+        throw AssertionError("Work $id never reached $state: ${workManager.getWorkInfoById(id).get()!!.state}")
     }
 
     private fun driver() = WorkManagerTestInitHelper.getTestDriver(context)!!
@@ -451,7 +451,7 @@ class SyncSchedulerTest {
 
         assertThat(alive()).hasSize(1)
         assertThat(alive().single().id).isNotEqualTo(old)
-        assertThat(workManager.getWorkInfoById(old).get().state).isEqualTo(WorkInfo.State.CANCELLED)
+        assertThat(workManager.getWorkInfoById(old).get()!!.state).isEqualTo(WorkInfo.State.CANCELLED)
     }
 
     @Test
