@@ -72,7 +72,10 @@ class MisleadingUiComposeTest {
         val conflictRepo: ConflictRepository = mockk(relaxed = true) { every { unresolved } returns flowOf(emptyList()) }
         val statsRepo: StatsRepository = mockk(relaxed = true) { every { stats } returns flowOf(LifetimeStats()) }
         val scheduler: SyncScheduler = mockk(relaxed = true)
-        val monitor: SyncProgressMonitor = mockk(relaxed = true) { every { progressFor(any()) } returns flowOf(null) }
+        val monitor: SyncProgressMonitor = mockk(relaxed = true) {
+            every { progressFor(any()) } returns flowOf(null)
+            every { waitingTaskIds() } returns flowOf(emptySet())
+        }
         return SyncTasksViewModel(context, taskRepo, historyRepo, conflictRepo, statsRepo, scheduler, monitor)
     }
 
