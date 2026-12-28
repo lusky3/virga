@@ -66,9 +66,9 @@ class ShareReceiverViewModel @Inject constructor(
         remoteRepository.remotes,
         _selectedRemote,
         _destPath,
-        _uploadStatus,
-        _screened,
-    ) { names, remotes, selected, dest, status, screened ->
+        combine(_uploadStatus, _screened) { status, screened -> status to screened },
+    ) { names, remotes, selected, dest, statusAndScreened ->
+        val (status, screened) = statusAndScreened
         ShareReceiverUiState(
             fileNames = names,
             remotes = remotes,
