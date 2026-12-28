@@ -54,6 +54,15 @@ internal interface RcloneRunConfig {
     val extraConfig: Map<String, Any>
 }
 
+/** The include/exclude rules and size/age limits a task syncs with (rclone `_filter`). */
+data class SourceFilter(
+    val rules: List<String> = emptyList(),
+    val minSize: String? = null,
+    val maxSize: String? = null,
+    val minAge: String? = null,
+    val maxAge: String? = null,
+)
+
 /** Options for a one-way sync (`sync/copy`, `sync/sync`). */
 data class SyncOptions(
     val direction: SyncDirection,

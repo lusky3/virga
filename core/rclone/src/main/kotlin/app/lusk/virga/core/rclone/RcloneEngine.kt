@@ -155,6 +155,13 @@ interface RcloneEngine {
         filters: List<String> = emptyList(),
     ): List<FileItem>
 
+    /**
+     * Whether [remote]:[path] holds at least one FILE, at any depth, that [filter] lets
+     * through. Folders alone do not count, and neither do files the filter excludes. Asks
+     * rclone with the same `_filter` a sync uses. Throws [VirgaError] if the listing fails.
+     */
+    suspend fun hasFiles(remote: String, path: String, filter: SourceFilter = SourceFilter()): Boolean
+
     /** Deletes a single file at [remote]:[path]. Throws [VirgaError] on failure. */
     suspend fun deleteFile(remote: String, path: String)
 
