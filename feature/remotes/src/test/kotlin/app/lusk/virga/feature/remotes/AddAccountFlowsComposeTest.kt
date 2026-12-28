@@ -302,19 +302,17 @@ class AddAccountFlowsComposeTest {
         composeRule.waitForIdle()
         assertThat(vm.uiState.value.addDraft.type).isEqualTo("sftp")
 
-        // The legacy text field re-emits its internal value when it loses focus, and
-        // text injected by performTextInput bypasses that internal state, so moving focus
-        // between fields in a test would overwrite the typed value with a stale one (real
-        // IME typing does not). Set host through the draft, then type the secret field
-        // through the UI and leave it focused.
-        vm.updateAddDraft { it.copy(typedValues = it.typedValues + ("host" to "files.example.org")) }
-        composeRule.waitForIdle()
-        assertThat(vm.uiState.value.addDraft.typedValues["host"]).isEqualTo("files.example.org")
-
-        composeRule.onNodeWithText("pass").performScrollTo().requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("pass").assertIsFocused()
-        composeRule.onNodeWithText("pass").performTextInput("EXAMPLE_CRED_ROTATE")
+        // The legacy text field re-emits its internal value when it loses focus or is
+        // disposed, and text injected by performTextInput bypasses that internal state, so
+        // a focused field would be overwritten with a stale value (real IME typing does not
+        // do this). Fill the fields through the draft instead, which is the state that must
+        // survive rotation.
+        vm.updateAddDraft {
+            it.copy(
+                typedValues = it.typedValues +
+                    ("host" to "files.example.org") + ("pass" to "EXAMPLE_CRED_ROTATE"),
+            )
+        }
         composeRule.waitForIdle()
 
         assertThat(vm.uiState.value.addDraft.name).isEqualTo("my-sftp")
