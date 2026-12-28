@@ -76,7 +76,8 @@ ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64}"
 # change to any of them rebuilds, so a stale cached binary is never reused.
 STAMP_FILE="$OUT_BASE/.rclone-version"
 SCRIPT_SHA="$(sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1)"
-STAMP="rclone=$RCLONE_VERSION commit=$RCLONE_COMMIT go=$GO_VERSION ndk=$NDK_VERSION minsdk=$MIN_SDK script=$SCRIPT_SHA"
+# Keep "go=" last: rclone-build/build.gradle.kts compares everything before it.
+STAMP="rclone=$RCLONE_VERSION commit=$RCLONE_COMMIT ndk=$NDK_VERSION minsdk=$MIN_SDK script=$SCRIPT_SHA go=$GO_VERSION"
 
 # Up-to-date skip: bail before cloning when every requested ABI's librclone.so
 # already exists AND the stamp matches exactly. Set FORCE_REBUILD=1 to bypass
@@ -100,6 +101,16 @@ if [[ ! -d "$BUILD_DIR/rclone" ]]; then
 fi
 
 cd "$BUILD_DIR/rclone"
+# A clone left over from an earlier pin (e.g. v1.74.2 after a bump) is not a
+# tampered tree, just stale: discard it and clone the pinned tag fresh. The
+# integrity gate below still runs on the fresh clone, so a moved tag still fails.
+if [[ "$(git rev-parse HEAD 2>/dev/null)" != "$RCLONE_COMMIT" ]]; then
+  echo ">> Cached rclone clone is not at $RCLONE_COMMIT; re-cloning $RCLONE_VERSION"
+  cd "$BUILD_DIR"
+  rm -rf "$BUILD_DIR/rclone"
+  git clone --depth 1 --branch "$RCLONE_VERSION" https://github.com/rclone/rclone.git "$BUILD_DIR/rclone"
+  cd "$BUILD_DIR/rclone"
+fi
 # Integrity gate: the build compiles the WORKING TREE, not a commit object, so
 # verifying HEAD alone is not enough — a cached clone could be checked out at the
 # pinned commit yet have a dirty/tampered tree. We therefore require all three:

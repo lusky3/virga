@@ -157,18 +157,23 @@ internal fun JsonObjectBuilder.putConfig(config: RcloneRunConfig) {
         if (config is BisyncOptions && !config.conflictResolve.isNullOrBlank()) {
             put("ConflictResolve", config.conflictResolve)
         }
-        // Merge power-user extra config entries. The Map<String, Any> contract
-        // guarantees values are Boolean, Number, or String (enforced by
-        // ExtraConfigParser before this point). Applied LAST, so an explicit
-        // extraConfig entry (e.g. "CheckSum=false") intentionally overrides the
-        // matching typed toggle above — the raw box is the power-user escape hatch.
-        config.extraConfig.forEach { (key, value) ->
-            if (config is BisyncOptions && key == "MaxDelete") return@forEach
-            when (value) {
-                is Boolean -> put(key, JsonPrimitive(value))
-                is Number -> put(key, JsonPrimitive(value))
-                else -> put(key, JsonPrimitive(value.toString()))
-            }
+        putExtraConfig(config)
+    }
+}
+
+/**
+ * Merges power-user extra config entries. The Map<String, Any> contract guarantees values
+ * are Boolean, Number, or String (enforced by ExtraConfigParser before this point). Applied
+ * LAST, so an explicit extraConfig entry (e.g. "CheckSum=false") intentionally overrides the
+ * matching typed toggle above - the raw box is the power-user escape hatch.
+ */
+private fun JsonObjectBuilder.putExtraConfig(config: RcloneRunConfig) {
+    config.extraConfig.forEach { (key, value) ->
+        if (config is BisyncOptions && key == "MaxDelete") return@forEach
+        when (value) {
+            is Boolean -> put(key, JsonPrimitive(value))
+            is Number -> put(key, JsonPrimitive(value))
+            else -> put(key, JsonPrimitive(value.toString()))
         }
     }
 }
