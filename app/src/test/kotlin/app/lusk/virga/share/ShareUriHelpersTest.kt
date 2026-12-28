@@ -2,6 +2,8 @@ package app.lusk.virga.share
 
 import android.content.ContentResolver
 import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -30,8 +32,13 @@ import java.nio.file.Files
 class ShareUriHelpersTest {
 
     private val resolver: ContentResolver = mockk()
+    private val packageManager: PackageManager = mockk {
+        every { getPackageInfo(any<String>(), any<PackageManager.PackageInfoFlags>()) } returns PackageInfo()
+    }
     private val context: Context = mockk {
         every { contentResolver } returns resolver
+        every { packageName } returns "app.lusk.virga"
+        every { this@mockk.packageManager } returns this@ShareUriHelpersTest.packageManager
     }
 
     /** A cursor over the DISPLAY_NAME column: one row with [name], or empty when null. */
