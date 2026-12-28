@@ -1,5 +1,9 @@
 # Virga — Complete Rewrite Spec
 
+> **Historical document.** Written on 2026-05-27 before the first release. Since then the `foss` flavor was split
+> into `github` and `fdroid`, the Play version dropped all-files access (it uses SAF), no universal APK is
+> published, and the bundled OAuth client IDs became optional. For current behavior see `README.md` and the code.
+
 **App Name:** Virga
 **Package ID:** `app.lusk.virga`
 **License:** Apache 2.0

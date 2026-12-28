@@ -1,18 +1,28 @@
-Virga syncs your phone's local storage — including the microSD card root — to
-cloud providers using the powerful rclone engine, which is bundled in the app.
+Virga backs up and syncs folders on your phone to cloud providers using the
+rclone engine, which is bundled in the app.
 
 Features:
 
 * One-way (upload/download) and two-way (bisync) synchronization
-* Scheduled background sync with Wi-Fi-only and charging constraints
-* Per-task bandwidth limits for mobile data
-* Manage remotes in-app or import an existing rclone.conf from desktop
+* Scheduled background sync with Wi-Fi-only, charging and quiet-hours settings
+* Per-task bandwidth limits, separately for Wi-Fi and mobile data
+* Sign in to Google Drive, OneDrive and Dropbox, add other rclone providers, or
+  import an existing rclone.conf from desktop
+* Preview changes before a run; Mirror and Move ask before they can delete files
 * Credentials stored encrypted at rest using the Android Keystore
 * Material 3 design with dynamic color and dark mode
 
-Virga collects no analytics and sends your data only to the cloud providers you
-configure. SD-card sync requires the "All files access" permission because
-rclone operates on real filesystem paths.
+Storage access: the GitHub and F-Droid versions can sync the whole of shared
+storage, including the microSD card root, once you grant the "All files access"
+permission, because rclone works on real filesystem paths. The Google Play
+version does not use that permission: it syncs the folders you choose with
+Android's folder picker.
+
+Privacy: Virga has no account and no server of its own, and sends your data only
+to the cloud providers you configure. The F-Droid version contains no
+crash-reporting or telemetry code. The GitHub and Google Play versions can send
+crash reports, but only if you turn that on, and the reports remove tokens,
+credentials and local file paths.
 
 This app is free and open source (Apache 2.0). rclone is bundled under its MIT
 license.

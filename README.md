@@ -5,13 +5,14 @@
 # Virga
 
 **Weather for your data.** A modern Android app that backs up and syncs your phone's
-storage — including the microSD root — to any cloud, powered by
+storage to any cloud (including the microSD root in the GitHub and F-Droid
+versions), powered by
 [rclone](https://rclone.org). One-way and two-way sync, scheduled in the background,
 with your credentials encrypted on the device.
 
 [![Build](https://github.com/lusky3/virga/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/lusky3/virga/actions/workflows/build.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-1E6FD9.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.0%20·%20pre--release-FFB868.svg)](https://github.com/lusky3/virga/releases)
+[![Version](https://img.shields.io/badge/version-0.3.1%20·%20pre--release-FFB868.svg)](https://github.com/lusky3/virga/releases)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84.svg?logo=android&logoColor=white)](https://github.com/lusky3/virga)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose%20·%20Material%203-7F52FF.svg?logo=kotlin&logoColor=white)](https://github.com/lusky3/virga)
 [![Powered by rclone](https://img.shields.io/badge/powered%20by-rclone-3F87C2.svg?logo=rclone&logoColor=white)](https://rclone.org)
@@ -21,10 +22,9 @@ with your credentials encrypted on the device.
 
 </div>
 
-> Status: 0.1.0 pre-release. The engine, data layer, background sync, and the
-> full screen set are implemented, tested, and build to a signed, installable
-> APK. See [Project status](#project-status) for what's done and what's still
-> open.
+> Status: 0.3.1 pre-release, built on rclone 1.76.1. The engine, data layer,
+> background sync, and the full screen set are implemented and tested. See
+> [Project status](#project-status) for what's done and what's still open.
 
 ## How it works
 
@@ -56,8 +56,8 @@ DataStore, WorkManager, Coroutines/Flow.
 | `core:rclone` | rclone binary mgmt, RC daemon lifecycle, RC API client, engine, encrypted config |
 | `core:data` | Repositories tying the data sources together |
 | `sync-worker` | WorkManager worker, foreground service, scheduler, boot receiver |
-| `feature:sync` | Sync task list + editor, sync history, conflict resolution |
-| `feature:stats` | Home tab: lifetime transfer/run stats |
+| `feature:sync` | Sync task list + editor, first-sync wizard, run details and logs, sync history, conflict resolution |
+| `feature:stats` | Home tab and stats: lifetime transfer/run stats |
 | `feature:remotes` | Remote management (OAuth + manual config + config import) |
 | `feature:explorer` | File browser for remote contents |
 | `feature:settings` | App settings |
@@ -76,44 +76,66 @@ Prerequisites:
 - Go 1.27.5+ (only needed if you don't have prebuilt rclone binaries in
   `core/rclone/src/main/jniLibs/`)
 
+The `:app` module has three flavors, `github`, `fdroid` and `play`. Always use
+flavor-qualified tasks; a bare `assembleDebug` is ambiguous.
+
 ```bash
-# Build the FOSS debug APKs (per-ABI + universal). The :rclone-build module
+# Debug APKs, the same command CI runs. The :rclone-build module
 # cross-compiles librclone.so on demand if the binaries are missing; if they
-# are already on disk (e.g. checked in for contributor convenience) the
-# Exec task is a no-op.
-./gradlew assembleFossDebug
+# are already on disk the Exec task is a no-op.
+./gradlew assembleGithubDebug assembleFdroidDebug assemblePlayDebug
 
 # Force a rebuild of the rclone binaries:
 rm -rf core/rclone/src/main/jniLibs && ./gradlew :rclone-build:buildRcloneBinaries
 
-# Tests / lint
-./gradlew test :app:lintFossDebug
+# Unit tests (all modules)
+./gradlew test
+
+# Lint: every library module plus the all-files (github/fdroid) and Play manifests
+./gradlew lintDebug :app:lintGithubDebug :app:lintPlayDebug
+
+# Screenshot tests (Roborazzi); regenerate baselines with
+# ./gradlew recordRoborazziDebug :app:recordRoborazziGithubDebug
+./gradlew verifyRoborazziDebug :app:verifyRoborazziGithubDebug
 
 # Instrumented + end-to-end sync tests (require a running emulator/device)
-./gradlew :app:connectedFossDebugAndroidTest
+./gradlew :app:connectedGithubDebugAndroidTest
+
+# Release builds (signed only when the release keystore variables are set)
+./gradlew assembleGithubRelease   # per-ABI APKs
+./gradlew bundlePlayRelease       # Play app bundle
 ```
 
-Outputs land in `app/build/outputs/apk/foss/debug/`. Release APKs go to
-`app/build/outputs/apk/foss/release/` and are unsigned by default — see the
-[Release workflow](#release) for the keystore-signing CI path.
+Debug APKs land in `app/build/outputs/apk/<flavor>/debug/` (one per ABI:
+`arm64-v8a`, `armeabi-v7a`, `x86_64`). Release APKs go to
+`app/build/outputs/apk/<flavor>/release/` and are unsigned unless a keystore is
+configured. The Play bundle goes to `app/build/outputs/bundle/playRelease/`.
+See the [Release workflow](#release) for the keystore-signing CI path.
 
 ### Flavors & distribution
 
-- `foss` — F-Droid and GitHub releases, no proprietary dependencies.
-- `play` — Google Play.
+| Flavor | Where | Storage access | Crash reporting | Update check |
+|---|---|---|---|---|
+| `github` | GitHub Releases (per-ABI APKs) | All files access, including the SD-card root | Sentry compiled in, off until you turn it on | Checks GitHub Releases |
+| `fdroid` | F-Droid (per-ABI APKs) | All files access, including the SD-card root | None: Sentry is not compiled in | None |
+| `play` | Google Play (AAB) | Folders you pick with Android's folder picker (SAF); no all-files access | Sentry compiled in, off until you turn it on | None |
 
-ABI splits produce `arm64-v8a`, `armeabi-v7a`, and `x86_64` APKs plus a
-universal APK for sideloading. The Play build uses an AAB so Google delivers a
-single matching ABI per device.
+ABI splits produce per-ABI APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) for the
+`github` and `fdroid` flavors. There is no universal APK, because each ABI's
+`librclone.so` is about 100 MB. The Play build is an AAB, so Google delivers a
+single matching ABI per device. The optional foreground-service watchdog is
+not in the Play build.
 
 ## Storage permissions
 
 rclone needs real filesystem paths, which `content://` SAF URIs cannot provide.
-SD-card sync therefore requires `MANAGE_EXTERNAL_STORAGE`:
 
-- **F-Droid / GitHub:** granted directly, no restrictions.
-- **Play Store:** requires the declaration form; if rejected, the Play build is
-  limited to internal storage and SD-card sync needs the F-Droid/GitHub APK.
+- **GitHub and F-Droid:** the app asks for `MANAGE_EXTERNAL_STORAGE` (All files
+  access), which lets it sync any folder including the SD-card root.
+- **Google Play:** the manifest strips `MANAGE_EXTERNAL_STORAGE`. You choose
+  folders with Android's folder picker, and Virga copies them through a staging
+  area before and after rclone runs. Syncing the whole SD-card root needs the
+  GitHub or F-Droid APK.
 
 ## OAuth / BYO credentials
 
@@ -183,10 +205,12 @@ into git. To provide your own:
 ## Release
 
 Tagging a commit with `vX.Y.Z` (or running the `Release` workflow manually)
-builds the four FOSS release APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`,
-universal), signs them with a keystore stored in repo secrets, generates a
+builds the per-ABI `github` release APKs (`arm64-v8a`, `armeabi-v7a`,
+`x86_64`), signs them with a keystore stored in repo secrets, generates a
 `SHA256SUMS.txt`, and publishes them as a GitHub Release with auto-generated
-notes. See [`.github/workflows/release.yml`](.github/workflows/release.yml).
+notes. It also builds the signed Play bundle (`bundlePlayRelease`) and keeps it as
+a workflow artifact for upload to the Play Console; it isn't attached to the
+release. The F-Droid build is made by F-Droid from the source. See [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 The workflow reads these from the `production` environment. The keystore and
 its passwords are secrets; the alias is non-sensitive, so it's an Actions
@@ -218,15 +242,15 @@ Implemented and verified:
 - ✅ rclone cross-compile pipeline as a Gradle module (`:rclone-build`)
 - ✅ Data layer: Room, DataStore, Keystore-encrypted rclone.conf
 - ✅ RcloneEngine: daemon lifecycle, RC API client, sync/bisync/list/config
-- ✅ Storage access (MANAGE_EXTERNAL_STORAGE + volume enumeration)
+- ✅ Storage access (All files access on GitHub/F-Droid with volume enumeration; SAF staging on Play)
 - ✅ Background sync: WorkManager + foreground `dataSync` worker + scheduler + boot receiver
 - ✅ UI: Home stats tab, sync task list/editor, remotes (OAuth + manual +
   import + delete), file browser, sync history, conflict resolution, settings,
-  4-step onboarding — on a shared design system (`core:designsystem`)
+  onboarding — on a shared design system (`core:designsystem`)
 - ✅ OAuth 2.0 + PKCE browser flow (Custom Tabs) for Google Drive, OneDrive, and
   Dropbox; Google via reverse-DNS scheme, the rest via a verified App Link —
   see [OAuth / BYO credentials](#oauth--byo-credentials)
-- ✅ Opt-in, redacting crash reporting (Sentry, off until the user enables it)
+- ✅ Opt-in crash reporting (Sentry in the GitHub and Play versions, off until the user enables it; tokens, credentials and local paths are removed)
 - ✅ Unit tests across engine, RC client, OAuth, ViewModels, scheduler, etc.,
   plus Roborazzi screenshot tests
 - ✅ Instrumented tests including an **end-to-end real-rclone sync** that
@@ -234,14 +258,15 @@ Implemented and verified:
 - ✅ R8-minified release build with a generated baseline profile; cold-start ~2 s
 - ✅ CI: build + test + CodeQL on every PR; tag-driven signed release workflow
 - ✅ Showcase site deployed to GitHub Pages from `gh-pages/` via Actions
-- ✅ Distribution flavors (`foss` allows BYO OAuth + advertises SD-card sync;
-  `play` softens SD-card messaging)
+- ✅ Three distribution flavors (`github`, `fdroid`, `play`), with the Play
+  manifest stripped of all-files access and the F-Droid build free of Sentry
 
 Outstanding:
 
-- ⏳ First-party release OAuth clients (the bundled ones are debug-registered, so
-  release builds need BYO keys or `rclone.conf` import for cloud OAuth)
-- ⏳ Play Store / F-Droid listing assets (screenshots, descriptions)
+- ⏳ First-party release OAuth clients: without them, add a Google Drive,
+  OneDrive or Dropbox account through rclone sign-in, your own client IDs, or
+  an `rclone.conf` import
+- ⏳ Play Store / F-Droid listings (screenshots need refreshing)
 - ⏳ Baseline-profile measurement on physical hardware for the real startup delta
 
 See [`specs/virga-android/tasks.md`](specs/virga-android/tasks.md) for the full task breakdown.

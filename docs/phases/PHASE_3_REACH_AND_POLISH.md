@@ -5,7 +5,7 @@ large-screen/adaptive craft — once the foundation (P0), the alive/onboarding c
 are solid.
 
 > Prereqs: Phases 0–2. Continue to honor BRAND §13 safety rails and the progressive-disclosure tiers.
-> Pre-production: add Room columns freely (destructive migration acceptable).
+> Historical plan. Releases have shipped, so Room column changes need a real `Migration` (see root `CLAUDE.md`).
 
 ---
 
