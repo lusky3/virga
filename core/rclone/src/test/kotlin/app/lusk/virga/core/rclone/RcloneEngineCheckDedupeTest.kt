@@ -102,6 +102,7 @@ class RcloneEngineCheckDedupeTest {
             buildJsonObject { put("finished", true); put("success", false); put("error", "3 differences") }
         coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {
             put("errors", 3)
+            put("checks", 0)
             put("fatalError", false)
         }
 
