@@ -82,6 +82,29 @@ jobs:
       - name: Build rclone binaries
         run: ./scripts/build-rclone.sh
 
+      - name: Find Robolectric SDK levels
+        # The cache key below changes when a test uses a different Android SDK level.
+        id: robolectric
+        run: |
+          levels=$(grep -rhoE '@Config\([^)]*sdk *= *\[[0-9, ]+\]' --include='*.kt' . \
+            | grep -oE 'sdk *= *\[[0-9, ]+\]' | grep -oE '[0-9]+' | sort -un | tr '\n' ' ')
+          echo "levels=${levels% }" >> "$GITHUB_OUTPUT"
+          echo "version=$(sed -nE 's/^robolectric = "([^"]+)".*/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Robolectric jars
+        # Restore and save are separate so the jars are kept even when a later
+        # step fails (a plain cache step saves only on success).
+        id: robolectric-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ steps.robolectric.outputs.version }}-${{ hashFiles('scripts/ci/prefetch-robolectric.sh') }}-sdk${{ steps.robolectric.outputs.levels }}
+
+      - name: Pre-download Robolectric jars
+        # Retries transient network errors so they do not fail a test class.
+        if: steps.robolectric-cache.outputs.cache-hit != 'true'
+        run: ./scripts/ci/prefetch-robolectric.sh ${{ steps.robolectric.outputs.levels }}
+
       - name: Decode debug keystore
         # The dev environment stores the shared debug keystore (base64) so CI
         # debug APKs carry the stable debug signature the registered OAuth
@@ -115,14 +138,20 @@ jobs:
           VIRGA_DEBUG_KEYSTORE_CREDENTIAL: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           VIRGA_DEBUG_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           VIRGA_DEBUG_KEY_CREDENTIAL: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew assembleGithubDebug assembleFdroidDebug assemblePlayDebug
+        run: |
+          df -h / "$GITHUB_WORKSPACE"
+          ./gradlew --stacktrace assembleGithubDebug assembleFdroidDebug assemblePlayDebug
+
+      - name: Disk space after a failed step
+        if: failure()
+        run: df -h / "$GITHUB_WORKSPACE"; du -sh ~/.gradle "$GITHUB_WORKSPACE" 2>/dev/null || true
 
       - name: Unit tests + coverage
         # koverXmlReport runs every module's unit tests (incl. the library
         # modules' testDebugUnitTest that a single-variant run would miss) and
         # emits the aggregated JaCoCo-format report Codecov + Sonar consume. Kover
         # aggregates across the app's flavors automatically.
-        run: ./gradlew koverXmlReport
+        run: ./gradlew --stacktrace koverXmlReport
 
       - name: Lint
         # Lint every library module (lintDebug) plus both the all-files-access
@@ -131,7 +160,7 @@ jobs:
         # ran only :app's flavored tasks, so library modules never ran lint and
         # NewApi errors in library code slipped through.
         run: |
-          ./gradlew lintDebug :app:lintGithubDebug :app:lintPlayDebug --continue || {
+          ./gradlew --stacktrace lintDebug :app:lintGithubDebug :app:lintPlayDebug --continue || {
             find . -path '*/build/reports/lint-results-*.txt' | sort | while IFS= read -r f; do
               echo "=== $f ==="
               cat "$f"
@@ -148,7 +177,7 @@ jobs:
         # sync apps.
         run: |
           set -euo pipefail
-          ./gradlew :app:processPlayDebugMainManifest
+          ./gradlew --stacktrace :app:processPlayDebugMainManifest
           # Look only in the merged_manifest intermediate (not the whole tree, which
           # also holds blame/aapt/packaged copies) and sort so the match is stable
           # regardless of filesystem ordering.
@@ -172,7 +201,16 @@ jobs:
         # the test JVM to UTC + en-US. The library modules expose verifyRoborazziDebug;
         # :app is flavored, so use the github variant (screens are flavor-agnostic). On
         # a diff, regenerate with `./gradlew recordRoborazziDebug :app:recordRoborazziGithubDebug`.
-        run: ./gradlew verifyRoborazziDebug :app:verifyRoborazziGithubDebug
+        run: ./gradlew --stacktrace verifyRoborazziDebug :app:verifyRoborazziGithubDebug
+
+      - name: Save Robolectric jars
+        # Runs after the tests so it also keeps any jar Robolectric downloaded itself.
+        if: always() && steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ steps.robolectric.outputs.version }}-${{ hashFiles('scripts/ci/prefetch-robolectric.sh') }}-sdk${{ steps.robolectric.outputs.levels }}
+
 
       - name: Upload screenshot diffs on failure
         if: failure()
