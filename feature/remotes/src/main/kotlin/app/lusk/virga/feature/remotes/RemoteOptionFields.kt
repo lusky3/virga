@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,7 +58,7 @@ internal fun TypedOptionFields(
     val advancedOptions = options.filter { it.advanced }
 
     normalOptions.forEach { opt ->
-        OptionField(opt = opt, values = values)
+        key(opt.name) { OptionField(opt = opt, values = values) }
     }
 
     if (advancedOptions.isNotEmpty()) {
@@ -69,7 +70,7 @@ internal fun TypedOptionFields(
         }
         if (showAdvanced) {
             advancedOptions.forEach { opt ->
-                OptionField(opt = opt, values = values)
+                key(opt.name) { OptionField(opt = opt, values = values) }
             }
         }
     }

@@ -111,6 +111,20 @@ class DaemonOAuthOrchestrator(
         data object Cancelled : State
     }
 
+    /**
+     * Parameters for starting a daemon OAuth flow. Set [isReauth] = true to run
+     * `config/update` on an existing remote (preserving non-auth options such as
+     * `root_folder_id`) instead of `config/create`.
+     */
+    data class StartRequest(
+        val name: String,
+        val type: String,
+        val clientId: String? = null,
+        val clientSecret: String? = null,
+        val forcePasteToken: Boolean = false,
+        val isReauth: Boolean = false,
+    )
+
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
@@ -126,12 +140,28 @@ class DaemonOAuthOrchestrator(
         daemon: RcloneDaemon,
         scope: CoroutineScope,
         forcePasteToken: Boolean = false,
+    ) = start(
+        StartRequest(
+            name = name,
+            type = type,
+            clientId = clientId,
+            clientSecret = clientSecret,
+            forcePasteToken = forcePasteToken,
+        ),
+        daemon,
+        scope,
+    )
+
+    fun start(
+        request: StartRequest,
+        daemon: RcloneDaemon,
+        scope: CoroutineScope,
     ) {
         _state.value = State.Starting
         job = scope.launch(dispatchers.io) {
             try {
                 withTimeout(timeoutMs) {
-                    runStateMachine(daemon, name, type, clientId, clientSecret, forcePasteToken)
+                    runStateMachine(daemon, request)
                 }
             } catch (_: TimeoutCancellationException) {
                 _state.value = State.TimedOut
@@ -169,92 +199,65 @@ class DaemonOAuthOrchestrator(
 
     private suspend fun runStateMachine(
         daemon: RcloneDaemon,
-        name: String,
-        type: String,
-        clientId: String?,
-        clientSecret: String?,
-        forcePasteToken: Boolean,
+        request: StartRequest,
     ) {
         val parameters = buildJsonObject {
-            if (!clientId.isNullOrBlank()) put("client_id", clientId)
-            if (!clientSecret.isNullOrBlank()) put("client_secret", clientSecret)
+            if (!request.clientId.isNullOrBlank()) put("client_id", request.clientId)
+            if (!request.clientSecret.isNullOrBlank()) put("client_secret", request.clientSecret)
         }
-        // The stable per-flow create context (daemon + identity), bundled so the
-        // continuation helpers don't each carry 5 positional params (detekt
-        // LongParameterList); only the per-step stateToken/answer vary.
-        val ctx = CreateContext(daemon, name, type, parameters)
-
-        var response = rc(daemon, "config/create", buildJsonObject {
-            put("name", name)
-            put("type", type)
-            put("parameters", parameters)
-            putJsonObject("opt") {
-                put("nonInteractive", true)
-                put("all", true)
-            }
-        })
-
+        val ctx = CreateContext(daemon, request.name, request.type, parameters, request.isReauth)
+        var response = rc(daemon, ctx.rcCommand, ctx.payload())
         var previousStateToken: String? = null
         while (true) {
-            val error = response["Error"]?.jsonPrimitive?.contentOrNull
-            if (!error.isNullOrBlank()) {
-                _state.value = State.Failed(error)
-                return
-            }
-
-            // Terminal: empty State with no further question. Result is "" on
-            // success (verified against rclone 1.74), so report the name we
-            // were asked to create.
-            val stateToken = response["State"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            if (stateToken.isEmpty()) {
-                _state.value = State.Complete(name)
-                return
-            }
-
-            // Non-terminal without a question → unexpected protocol response.
-            // (`as?` because rclone sends "Option": null, which parses to
-            // JsonNull — `.jsonObject` on JsonNull throws.)
-            val option = response["Option"] as? JsonObject
-            if (option == null) {
-                _state.value = State.Failed("Unexpected response from rclone")
-                return
-            }
-
-            // MED-7 guard: an identical consecutive state token means rclone
-            // rejected our answer and re-asked the same question. Bail instead
-            // of re-answering identically until the timeout burns out.
-            if (stateToken == previousStateToken) {
-                _state.value = State.Failed(
-                    "rclone re-asked the same question (state \"$stateToken\")",
-                )
-                return
-            }
-            previousStateToken = stateToken
-
-            val optionName = option["Name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-
-            // On-device flow: answer "true" so rclone starts its loopback redirect
-            // server and logs the auth URL on stderr. We scrape that URL and open it
-            // in a Custom Tab; rclone's loopback catches the redirect and returns.
-            // forcePasteToken selects the legacy "false" branch instead.
-            if (optionName == "config_is_local") {
-                if (forcePasteToken) {
-                    response = sendContinue(ctx, stateToken, "false")
-                } else {
-                    val continueResult = awaitOnDeviceAuth(ctx, stateToken)
-                    if (continueResult == null) return // state already set to Failed
-                    response = continueResult
-                }
-                continue
-            }
-
-            val answer = when (optionName) {
-                "config_token" -> awaitPastedToken(option)
-                else -> if (requiresUserInput(option)) awaitFieldInput(option) else defaultAnswer(option)
-            }
-
-            response = sendContinue(ctx, stateToken, answer)
+            val step = parseNextStep(response, previousStateToken, request.name) ?: return
+            previousStateToken = step.first
+            response = answerStep(ctx, step.first, step.second, request.forcePasteToken) ?: return
         }
+    }
+
+    private fun parseNextStep(
+        response: JsonObject,
+        previousStateToken: String?,
+        remoteName: String,
+    ): Pair<String, JsonObject>? {
+        val error = response["Error"]?.jsonPrimitive?.contentOrNull
+        val stateToken = response["State"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val option = response["Option"] as? JsonObject
+        val terminal: State? = when {
+            !error.isNullOrBlank() -> State.Failed(error)
+            stateToken.isEmpty() -> State.Complete(remoteName)
+            option == null -> State.Failed("Unexpected response from rclone")
+            stateToken == previousStateToken ->
+                State.Failed("rclone re-asked the same question (state \"$stateToken\")")
+            else -> null
+        }
+        if (terminal != null) {
+            _state.value = terminal
+            return null
+        }
+        return stateToken to checkNotNull(option)
+    }
+
+    private suspend fun answerStep(
+        ctx: CreateContext,
+        stateToken: String,
+        option: JsonObject,
+        forcePasteToken: Boolean,
+    ): JsonObject? {
+        val optionName = option["Name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (optionName == "config_is_local") {
+            return if (forcePasteToken) {
+                sendContinue(ctx, stateToken, "false")
+            } else {
+                awaitOnDeviceAuth(ctx, stateToken)
+            }
+        }
+        val answer = when (optionName) {
+            "config_token" -> awaitPastedToken(option)
+            "config_refresh_token" -> "true"
+            else -> if (requiresUserInput(option)) awaitFieldInput(option) else defaultAnswer(option)
+        }
+        return sendContinue(ctx, stateToken, answer)
     }
 
     /**
@@ -309,26 +312,33 @@ class DaemonOAuthOrchestrator(
         ctx: CreateContext,
         stateToken: String,
         answer: String,
-    ): JsonObject = rc(ctx.daemon, "config/create", buildJsonObject {
-        put("name", ctx.name)
-        put("type", ctx.type)
-        put("parameters", ctx.parameters)
-        putJsonObject("opt") {
-            put("nonInteractive", true)
-            put("continue", true)
-            put("all", true)
-            put("state", stateToken)
-            put("result", answer)
-        }
-    })
+    ): JsonObject = rc(ctx.daemon, ctx.rcCommand, ctx.payload(stateToken, answer))
 
-    /** Stable per-flow context for the `config/create` continuation calls. */
+    /** Stable per-flow context for `config/create` or `config/update` calls. */
     private data class CreateContext(
         val daemon: RcloneDaemon,
         val name: String,
         val type: String,
         val parameters: JsonObject,
-    )
+        val isReauth: Boolean = false,
+    ) {
+        val rcCommand: String get() = if (isReauth) "config/update" else "config/create"
+
+        fun payload(stateToken: String? = null, answer: String? = null): JsonObject = buildJsonObject {
+            put("name", name)
+            if (!isReauth) put("type", type)
+            put("parameters", parameters)
+            putJsonObject("opt") {
+                put("nonInteractive", true)
+                put("all", true)
+                if (stateToken != null && answer != null) {
+                    put("continue", true)
+                    put("state", stateToken)
+                    put("result", answer)
+                }
+            }
+        }
+    }
 
     /**
      * Surfaces the `config_token` question as [State.AwaitingTokenPaste] and
