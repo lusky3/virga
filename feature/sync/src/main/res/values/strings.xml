@@ -103,6 +103,10 @@
     <string name="sync_history_cd_back">Back</string>
     <string name="sync_history_cd_more">More options</string>
     <string name="sync_history_clear">Clear history</string>
+    <string name="sync_history_clear_confirm_title">Clear all sync history?</string>
+    <string name="sync_history_clear_confirm_body">All sync history will be permanently removed. This cannot be undone.</string>
+    <string name="sync_history_clear_confirm_action">Clear history</string>
+    <string name="sync_history_clear_confirm_cancel">Cancel</string>
     <string name="sync_history_retry">Retry</string>
     <string name="sync_history_status_success">success</string>
     <string name="sync_history_status_failed">failed</string>
@@ -171,6 +175,7 @@
     <string name="sync_edit_field_buffer_hint">Memory per transfer stream. Use 16M unless you have a reason to change it.</string>
     <string name="sync_edit_field_schedule">Schedule</string>
     <string name="sync_edit_save">Save</string>
+    <string name="sync_edit_validation_summary">Fix before saving: %1$s</string>
     <string name="sync_edit_no_remotes_item">No remotes — tap to add one</string>
     <string name="sync_edit_advanced_title">Advanced settings</string>
     <string name="sync_edit_advanced_expand">Show</string>
@@ -216,6 +221,7 @@
     <string name="conflicts_btn_keep_local">Keep local</string>
     <string name="conflicts_btn_keep_remote">Keep remote</string>
     <string name="conflicts_btn_keep_both">Keep both</string>
+    <string name="conflicts_btn_dismiss">Dismiss</string>
     <string name="conflicts_selection_count">%1$d selected</string>
     <string name="conflicts_bulk_keep_local">Keep all local</string>
     <string name="conflicts_bulk_keep_remote">Keep all remote</string>
@@ -241,6 +247,8 @@
     <string name="conflicts_dialog_confirm">Confirm</string>
     <string name="conflicts_dialog_cancel">Cancel</string>
     <string name="sync_tasks_no_match_title">No matching tasks</string>
+    <string name="sync_tasks_no_match_body">Try a different search or filter, or clear them to see all tasks.</string>
+    <string name="sync_tasks_clear_filters">Clear filters</string>
     <string name="sync_edit_source_path_unresolvable">Could not use that folder; enter the path manually.</string>
     <string name="sync_edit_bisync_saf_unsupported">Two-way sync isn\'t available for this folder on this device.</string>
     <string name="sync_task_deleted_snackbar">\"%1$s\" deleted</string>

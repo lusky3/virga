@@ -2,6 +2,7 @@ package app.lusk.virga.feature.sync
 
 import app.lusk.virga.core.data.ConflictChoice
 import app.lusk.virga.core.data.ConflictRepository
+import app.lusk.virga.core.data.ConflictType
 import app.lusk.virga.core.common.model.Conflict
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
@@ -235,7 +236,65 @@ class ConflictsViewModelTest {
         job.cancel()
     }
 
+    // --- ONE_WAY advisory dismiss & bulk safety -----------------------------
+
+    @Test
+    fun dismiss_callsRepositoryDismiss() = runTest(mainDispatcher.dispatcher) {
+        coEvery { repository.dismiss(any()) } returns Result.success(Unit)
+        val advisory = oneWayConflict(id = 9)
+
+        viewModel().dismiss(advisory)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.dismiss(advisory) }
+    }
+
+    @Test
+    fun dismiss_failure_surfacesErrorMessage() = runTest(mainDispatcher.dispatcher) {
+        coEvery { repository.dismiss(any()) } returns Result.failure(RuntimeException("db failed"))
+        val vm = viewModel()
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+
+        vm.dismiss(oneWayConflict(id = 9))
+        advanceUntilIdle()
+
+        assertThat(vm.uiState.value.error).isEqualTo("db failed")
+        assertThat(vm.uiState.value.resolvingId).isNull()
+        job.cancel()
+    }
+
+    @Test
+    fun confirmBulkChoice_withSelectedOneWayConflict_passesToRepositoryResolve() = runTest(mainDispatcher.dispatcher) {
+        coEvery { repository.resolve(any(), any()) } returns Result.success(Unit)
+        val advisory = oneWayConflict(id = 10)
+        val vm = viewModel()
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+        unresolvedFlow.value = listOf(advisory)
+        advanceUntilIdle()
+
+        vm.toggleSelection(10L)
+        vm.requestBulkChoice(ConflictChoice.KEEP_VARIANT_1)
+        vm.confirmBulkChoice()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.resolve(advisory, ConflictChoice.KEEP_VARIANT_1) }
+        assertThat(vm.uiState.value.selectedIds).isEmpty()
+        job.cancel()
+    }
+
     // --- helpers ------------------------------------------------------------
+
+    private fun oneWayConflict(id: Long) = Conflict(
+        id = id,
+        taskId = 1,
+        remoteName = "gdrive",
+        basePath = ConflictType.ONE_WAY_ADVISORY_BASE,
+        variant1Path = "",
+        variant2Path = "",
+        variant1Size = 3,
+        variant2Size = 0,
+        conflictType = ConflictType.ONE_WAY,
+    )
 
     private fun conflict(id: Long) = Conflict(
         id = id,

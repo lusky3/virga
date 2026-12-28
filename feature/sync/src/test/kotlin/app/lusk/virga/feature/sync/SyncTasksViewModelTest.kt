@@ -326,6 +326,48 @@ class SyncTasksViewModelTest {
         job.cancel()
     }
 
+    @Test
+    fun clearSearchAndFilters_resetsQueryAndFilter_andRestoresAllTasks() = runTest(mainDispatcher.dispatcher) {
+        val vm = viewModel()
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+        tasksFlow.value = listOf(task(id = 1, name = "Photos"), task(id = 2, name = "Music"))
+        advanceUntilIdle()
+
+        vm.setSearch("no-match")
+        vm.setFilter(TaskFilter.FAILING)
+        advanceUntilIdle()
+        assertThat(vm.uiState.value.tasks).isEmpty()
+        assertThat(vm.uiState.value.isFiltered).isTrue()
+
+        vm.clearSearchAndFilters()
+        advanceUntilIdle()
+
+        assertThat(vm.uiState.value.searchQuery).isEmpty()
+        assertThat(vm.uiState.value.activeFilter).isEqualTo(TaskFilter.ALL)
+        assertThat(vm.uiState.value.isFiltered).isFalse()
+        assertThat(vm.uiState.value.tasks.map { it.id }).containsExactly(1L, 2L)
+        job.cancel()
+    }
+
+    @Test
+    fun clearSearchAndFilters_preservesSortOrder() = runTest(mainDispatcher.dispatcher) {
+        val vm = viewModel()
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+        tasksFlow.value = listOf(task(id = 1, name = "Zebra"), task(id = 2, name = "Alpha"))
+        advanceUntilIdle()
+
+        vm.setSort(TaskSortOrder.NAME)
+        vm.setFilter(TaskFilter.FAILING)
+        advanceUntilIdle()
+
+        vm.clearSearchAndFilters()
+        advanceUntilIdle()
+
+        assertThat(vm.uiState.value.sortOrder).isEqualTo(TaskSortOrder.NAME)
+        assertThat(vm.uiState.value.tasks.map { it.name }).containsExactly("Alpha", "Zebra").inOrder()
+        job.cancel()
+    }
+
     // --- TaskSortOrder ------------------------------------------------------
 
     @Test

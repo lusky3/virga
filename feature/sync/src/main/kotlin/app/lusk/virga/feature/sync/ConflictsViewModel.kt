@@ -60,6 +60,12 @@ class ConflictsViewModel @Inject constructor(
         transient.value = null to result.exceptionOrNull()?.toUserMessage()
     }
 
+    fun dismiss(conflict: Conflict) = viewModelScope.launch {
+        transient.value = conflict.id to null
+        val result = repository.dismiss(conflict)
+        transient.value = null to result.exceptionOrNull()?.toUserMessage()
+    }
+
     fun clearError() {
         transient.value = transient.value.first to null
     }
