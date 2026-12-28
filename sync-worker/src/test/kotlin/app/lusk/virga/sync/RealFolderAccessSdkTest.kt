@@ -32,6 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * Mirror and move of a real folder on Android 8 to 10 (SDK 26 and 29), with the REAL access
@@ -102,13 +103,16 @@ class RealFolderAccessSdkTest {
             .build()
     }
 
+    /** A real folder: the empty-source check reads it before asking rclone. */
+    private val folder: String by lazy { File(context.cacheDir, "DCIM").apply { mkdirs() }.path }
+
     private fun grantStorageRead() = shadowOf(RuntimeEnvironment.getApplication())
         .grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
 
     @Test
     fun uploadMirror_withStorageReadPermission_runs() = runBlocking {
         grantStorageRead()
-        val result = worker(task(SyncDirection.UPLOAD, mirror = true, source = "/sdcard/DCIM")).doWork()
+        val result = worker(task(SyncDirection.UPLOAD, mirror = true, source = folder)).doWork()
 
         assertThat(result).isEqualTo(ListenableWorker.Result.success())
         coVerify { executor.run(any(), any(), true, false, any()) }
@@ -117,7 +121,7 @@ class RealFolderAccessSdkTest {
     @Test
     fun uploadMirror_withoutStorageReadPermission_isStoppedWithTheRightInstruction() = runBlocking {
         shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
-        val result = worker(task(SyncDirection.UPLOAD, mirror = true, source = "/sdcard/DCIM")).doWork()
+        val result = worker(task(SyncDirection.UPLOAD, mirror = true, source = folder)).doWork()
 
         assertThat(result).isEqualTo(ListenableWorker.Result.failure())
         coVerify(exactly = 0) { executor.run(any(), any(), any(), any(), any()) }
@@ -128,8 +132,8 @@ class RealFolderAccessSdkTest {
     fun moveAndDownloadMirror_areStoppedAndToldToChooseTheFolderAgain() = runBlocking {
         grantStorageRead()
         val tasks = listOf(
-            task(SyncDirection.UPLOAD, move = true, source = "/sdcard/DCIM"),
-            task(SyncDirection.DOWNLOAD, mirror = true, source = "/sdcard/DCIM"),
+            task(SyncDirection.UPLOAD, move = true, source = folder),
+            task(SyncDirection.DOWNLOAD, mirror = true, source = folder),
         )
         for (t in tasks) {
             assertThat(worker(t).doWork()).isEqualTo(ListenableWorker.Result.failure())

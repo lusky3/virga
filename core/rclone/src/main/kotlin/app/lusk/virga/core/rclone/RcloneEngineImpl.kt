@@ -411,19 +411,26 @@ class RcloneEngineImpl @Inject constructor(
 
     override suspend fun hasFiles(remote: String, path: String, filter: SourceFilter): Boolean =
         withLease { d ->
-            val result = rc(d, "operations/list", buildJsonObject {
-                put("fs", remote)
-                put(KEY_REMOTE, path)
-                putJsonObject("opt") {
-                    put("recurse", true)
-                    put("filesOnly", true)
-                    put("noModTime", true)
-                    put("noMimeType", true)
-                }
-                putFilters(filter.rules, filter.minSize, filter.maxSize, filter.minAge, filter.maxAge)
-            })
+            val result = try {
+                rc(d, "operations/list", hasFilesParams(remote, path, filter))
+            } catch (e: VirgaError.Rclone) {
+                // rc() wraps every non-2xx answer alike: tell a timeout from a real failure.
+                throw classifyJobError(e.message.orEmpty())
+            }
             result["list"]?.jsonArray?.isNotEmpty() ?: false
         }
+
+    private fun hasFilesParams(remote: String, path: String, filter: SourceFilter) = buildJsonObject {
+        put("fs", remote)
+        put(KEY_REMOTE, path)
+        putJsonObject("opt") {
+            put("recurse", true)
+            put("filesOnly", true)
+            put("noModTime", true)
+            put("noMimeType", true)
+        }
+        putFilters(filter.rules, filter.minSize, filter.maxSize, filter.minAge, filter.maxAge)
+    }
 
     override fun sync(
         source: String,

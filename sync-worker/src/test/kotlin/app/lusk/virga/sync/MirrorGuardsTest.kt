@@ -54,7 +54,7 @@ class MirrorGuardsTest {
         hasFiles(false)
         val msg = mirrorSourceProblem(engine, task(SyncDirection.DOWNLOAD), "/x")
         assertThat(msg).contains("cloud folder has no files")
-        coVerify { engine.hasFiles("gdrive:", "Backup", SourceFilter()) }
+        coVerify { engine.hasFiles("gdrive:Backup", "", SourceFilter()) }
     }
 
     @Test
@@ -74,7 +74,7 @@ class MirrorGuardsTest {
         coEvery { engine.hasFiles(dir.path, "", expected) } returns false
         assertThat(mirrorSourceProblem(engine, filtered, dir.path)).contains("excluded")
         // ...and a download is checked the same way.
-        coEvery { engine.hasFiles("gdrive:", "Backup", expected) } returns false
+        coEvery { engine.hasFiles("gdrive:Backup", "", expected) } returns false
         assertThat(mirrorSourceProblem(engine, filtered.copy(direction = SyncDirection.DOWNLOAD), "/x")).contains("excluded")
     }
 
@@ -91,6 +91,14 @@ class MirrorGuardsTest {
         val net = runCatching { mirrorSourceProblem(engine, task(SyncDirection.DOWNLOAD), "/x") }
         assertThat(net.exceptionOrNull()).isInstanceOf(VirgaError.Network::class.java)
         coEvery { engine.hasFiles(any(), any(), any()) } throws VirgaError.Auth("gdrive", "expired")
+        val auth = runCatching { mirrorSourceProblem(engine, task(SyncDirection.DOWNLOAD), "/x") }
+        assertThat(auth.exceptionOrNull()).isInstanceOf(VirgaError.Auth::class.java)
+    }
+
+    @Test
+    fun `a sign-in error reported by rclone becomes a sign-in failure`() = runBlocking {
+        coEvery { engine.hasFiles(any(), any(), any()) } throws
+            VirgaError.Rclone(message = "oauth2: cannot fetch token: 401 Unauthorized")
         val auth = runCatching { mirrorSourceProblem(engine, task(SyncDirection.DOWNLOAD), "/x") }
         assertThat(auth.exceptionOrNull()).isInstanceOf(VirgaError.Auth::class.java)
     }

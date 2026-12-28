@@ -92,7 +92,6 @@ internal fun SyncTask.sourceFilter(): SourceFilter = SourceFilter(
  * source). Network and sign-in errors keep their type; any other failure to check stops
  * the mirror.
  */
-@Suppress("TooGenericExceptionCaught")
 internal suspend fun mirrorSourceProblem(
     engine: RcloneEngine,
     task: SyncTask,
@@ -107,30 +106,43 @@ internal suspend fun mirrorSourceProblem(
         return "Can't read the source folder, so the mirror was stopped before deleting anything. " +
             "Check that the folder still exists and that Virga can access it."
     }
-    val hasFiles = try {
-        if (upload) {
-            engine.hasFiles(localPath, "", task.sourceFilter())
-        } else {
-            engine.hasFiles("${task.remoteName}:", task.remotePath.removePrefix("/"), task.sourceFilter())
-        }
+    // The same root the sync reads (its srcFs), so anchored filter rules match the same paths.
+    val root = if (upload) localPath else "${task.remoteName}:${task.remotePath.removePrefix("/")}"
+    return when (sourceHasFiles(engine, task, root)) {
+        null -> CHECK_FAILED_MESSAGE
+        true -> null
+        false -> emptySourceMessage(upload)
+    }
+}
+
+private fun emptySourceMessage(upload: Boolean): String = if (upload) {
+    "The source folder has no files to sync (it is empty, or every file is excluded by " +
+        "this task's filters), so the mirror was stopped before deleting anything. If you want " +
+        "the destination emptied, delete its files yourself or turn Mirror off."
+} else {
+    "The cloud folder has no files to sync (it is empty, or every file is excluded by " +
+        "this task's filters), so the mirror was stopped before deleting anything on this " +
+        "device. If you want this device's folder emptied, delete its files yourself or turn Mirror off."
+}
+
+/** True/false from rclone, or null when the check itself couldn't be completed. Network and
+ *  sign-in errors are rethrown with their type so retry and sign-in prompts still apply. */
+@Suppress("TooGenericExceptionCaught")
+private suspend fun sourceHasFiles(engine: RcloneEngine, task: SyncTask, root: String): Boolean? =
+    try {
+        engine.hasFiles(root, "", task.sourceFilter())
     } catch (e: CancellationException) {
         throw e
     } catch (e: VirgaError.Network) {
         throw e
     } catch (e: VirgaError.Auth) {
         throw e
+    } catch (e: VirgaError.Rclone) {
+        // rclone reports a remote's own sign-in or timeout errors this way.
+        val text = e.message.orEmpty()
+        throw if (isSignInError(text)) VirgaError.Auth(task.remoteName, text, e) else e
     } catch (_: Exception) {
-        return CHECK_FAILED_MESSAGE
+        null
     }
-    return when {
-        hasFiles -> null
-        upload -> "The source folder has no files to sync (it is empty, or every file is excluded by " +
-            "this task's filters), so the mirror was stopped before deleting anything. If you want " +
-            "the destination emptied, delete its files yourself or turn Mirror off."
-        else -> "The cloud folder has no files to sync (it is empty, or every file is excluded by " +
-            "this task's filters), so the mirror was stopped before deleting anything on this " +
-            "device. If you want this device's folder emptied, delete its files yourself or turn Mirror off."
-    }
-}
 
 private fun isReadableDir(path: String): Boolean = File(path).let { it.isDirectory && it.listFiles() != null }

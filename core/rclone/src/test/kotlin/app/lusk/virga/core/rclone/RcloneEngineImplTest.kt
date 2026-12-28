@@ -1855,6 +1855,19 @@ class RcloneEngineImplTest {
         assertThat(sent["_filter"].toString()).contains("\"MinSize\":\"1M\"")
     }
 
+    @Test fun `hasFiles turns a timeout reported by rclone into a network error`() = runTest(testDispatcher) {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "operations/list", any()) } throws
+            VirgaError.Rclone(message = "couldn't list: i/o timeout")
+        engine.startDaemon()
+
+        val err = runCatching { engine.hasFiles("gdrive:Backup", "") }.exceptionOrNull()
+
+        assertThat(err).isInstanceOf(VirgaError.Network::class.java)
+    }
+
     @Test fun `hasFiles is false when rclone lists nothing`() = runTest(testDispatcher) {
         coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
         coEvery { daemonManager.start(any()) } returns fakeDaemon

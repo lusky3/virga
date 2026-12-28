@@ -715,9 +715,7 @@ open class SyncWorker @AssistedInject constructor(
     /** Guards on a staged SAF source: an unreadable or incompletely staged folder must not
      *  reach an upload mirror or two-way sync, which would delete cloud files. Null when fine. */
     private fun stagedSourceFailure(task: SyncTask, staged: LocalStaging.StagedSource, allowDeletes: Boolean): VirgaError? {
-        val stagedUploadLike = staged.isStaged &&
-            (task.direction == SyncDirection.UPLOAD || task.direction == SyncDirection.BISYNC)
-        if (!stagedUploadLike) return null
+        if (!staged.isStaged || task.direction == SyncDirection.DOWNLOAD) return null
         val twoWay = task.direction == SyncDirection.BISYNC
         val message = when {
             !staged.sourceReadable ->
@@ -742,21 +740,47 @@ open class SyncWorker @AssistedInject constructor(
         allowDeletes: Boolean,
         allowMove: Boolean,
     ): VirgaError? {
-        // A 'local'-type rclone remote points at a real path the rclone child can't reach
-        // under scoped storage. listRemotes() reuses the daemon the sync starts.
+        val mirrored = allowDeletes && task.direction != SyncDirection.BISYNC
+        return localRemoteFailure(task)
+            ?: if (mirrored || allowMove) {
+                realPathAccessFailure(task, allowMove) ?: emptySourceFailure(task, staged, effectiveTask, mirrored)
+            } else {
+                null
+            }
+    }
+
+    /** A 'local'-type rclone remote points at a real path the rclone child can't reach under
+     *  scoped storage. listRemotes() reuses the daemon the sync starts. */
+    private suspend fun localRemoteFailure(task: SyncTask): VirgaError? {
         val remoteType = engine.listRemotes().firstOrNull { it.name == task.remoteName }?.type
-        if (remoteType == "local" && !allFilesAccessGranted()) {
-            return VirgaError.Rclone(
+        return if (remoteType == "local" && !allFilesAccessGranted()) {
+            VirgaError.Rclone(
                 message = "Local-disk remotes need all-files access, which isn't granted on this build. Use a cloud remote.",
             )
+        } else {
+            null
         }
-        val mirrored = allowDeletes && task.direction != SyncDirection.BISYNC
-        if (!(mirrored || allowMove)) return null
-        if (!task.sourcePath.startsWith("content://")) {
-            realPathAccessProblem(Build.VERSION.SDK_INT, allFilesAccessGranted(), readStorageGranted(), task.direction, allowMove)
-                ?.let { return VirgaError.Storage(it) }
+    }
+
+    /** What a mirror or move of a real (non content://) folder needs on this Android version. */
+    private fun realPathAccessFailure(task: SyncTask, allowMove: Boolean): VirgaError? =
+        if (task.sourcePath.startsWith("content://")) {
+            null
+        } else {
+            realPathAccessProblem(
+                Build.VERSION.SDK_INT, allFilesAccessGranted(), readStorageGranted(), task.direction, allowMove,
+            )?.let { VirgaError.Storage(it) }
         }
-        if (!mirrored || (staged.isStaged && task.direction == SyncDirection.DOWNLOAD)) return null
+
+    /** The mirror's empty-source check; a staged download writes to its cache dir, so skips it. */
+    private suspend fun emptySourceFailure(
+        task: SyncTask,
+        staged: LocalStaging.StagedSource,
+        effectiveTask: SyncTask,
+        mirrored: Boolean,
+    ): VirgaError? {
+        val stagedDownload = staged.isStaged && task.direction == SyncDirection.DOWNLOAD
+        if (!mirrored || stagedDownload) return null
         return try {
             mirrorProblem(task, effectiveTask.sourcePath)?.let { VirgaError.Storage(it) }
         } catch (e: VirgaError) {
