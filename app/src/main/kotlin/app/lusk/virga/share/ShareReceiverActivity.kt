@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lusk.virga.core.designsystem.theme.VirgaTheme
+import app.lusk.virga.lock.AppLockGate
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
@@ -27,28 +28,25 @@ class ShareReceiverActivity : AppCompatActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        val uris = extractUris(intent)
-        if (uris.isEmpty()) {
-            finish()
-            return
-        }
-
         // Seed URIs before setContent so name resolution is dispatched to IO
-        // exactly once and never runs as a composition side effect.
-        viewModel.setUris(uris)
+        // exactly once and never runs as a composition side effect. An empty
+        // share (plain text, say) is shown as an explanation, not closed silently.
+        if (!viewModel.isSeeded) viewModel.setUris(extractUris(intent))
 
         setContent {
             VirgaTheme {
-                val state by viewModel.uiState.collectAsStateWithLifecycle()
-                ShareReceiverScreen(
-                    state = state,
-                    callbacks = ShareReceiverCallbacks(
-                        onRemoteSelected = viewModel::selectRemote,
-                        onDestPathChanged = viewModel::setDestPath,
-                        onUpload = viewModel::upload,
-                        onDismiss = ::finish,
-                    ),
-                )
+                AppLockGate(activity = this) {
+                    val state by viewModel.uiState.collectAsStateWithLifecycle()
+                    ShareReceiverScreen(
+                        state = state,
+                        callbacks = ShareReceiverCallbacks(
+                            onRemoteSelected = viewModel::selectRemote,
+                            onDestPathChanged = viewModel::setDestPath,
+                            onUpload = viewModel::upload,
+                            onDismiss = ::finish,
+                        ),
+                    )
+                }
             }
         }
     }

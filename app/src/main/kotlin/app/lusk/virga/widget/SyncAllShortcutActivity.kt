@@ -1,10 +1,15 @@
 package app.lusk.virga.widget
 
-import android.app.Activity
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.LaunchedEffect
 import app.lusk.virga.R
+import app.lusk.virga.core.designsystem.theme.VirgaTheme
+import app.lusk.virga.lock.AppLockGate
+import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,23 +17,35 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * No-UI trampoline activity for the "Sync all" launcher shortcut (D7b).
+ * Trampoline activity for the "Sync all" launcher shortcut (D7b).
  *
- * Enqueues a sync of all enabled tasks via WorkManager, shows a brief Toast,
- * and finishes immediately. WorkManager owns the durable work once enqueued,
- * so this activity can finish before the coroutine completes.
+ * With App Lock off it enqueues a sync of all enabled tasks via WorkManager,
+ * shows a brief Toast, and finishes immediately (transparent theme, no visible
+ * UI). With App Lock on it first shows the lock screen and only enqueues after
+ * the user unlocks. WorkManager owns the durable work once enqueued, so this
+ * activity can finish before the coroutine completes.
  *
  * SEC: exported=true is required because a launcher shortcut must be able to
  * start this activity from outside the app. It exposes no privileged Virga
  * internals; it only enqueues work that the user explicitly triggered via the
- * shortcut. excludeFromRecents keeps it out of the task switcher.
+ * shortcut, and it requires unlock when App Lock is on. excludeFromRecents keeps
+ * it out of the task switcher.
  */
-class SyncAllShortcutActivity : Activity() {
+@AndroidEntryPoint
+class SyncAllShortcutActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enqueueSyncAll()
-        finish()
+        setContent {
+            VirgaTheme {
+                AppLockGate(activity = this) {
+                    LaunchedEffect(Unit) {
+                        enqueueSyncAll()
+                        finish()
+                    }
+                }
+            }
+        }
     }
 
     private fun enqueueSyncAll() {
