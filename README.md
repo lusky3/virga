@@ -226,7 +226,7 @@ its passwords are secrets; the alias is non-sensitive, so it's an Actions
 | `RELEASE_KEYSTORE_PASSWORD` | secret | keystore password |
 | `RELEASE_KEY_PASSWORD` | secret | key password |
 | `RELEASE_KEY_ALIAS` | variable | key alias inside the store |
-| `OAUTH_CLIENT_ID_{GDRIVE,ONEDRIVE,DROPBOX}` | secret | OAuth client IDs (optional; leave empty to use rclone's own sign-in for that provider) |
+| `OAUTH_CLIENT_ID_{GDRIVE,ONEDRIVE,DROPBOX}` | secret | OAuth client IDs (optional; leave empty to use rclone's own sign-in for that provider). OneDrive also accepts `VIRGA_OAUTH_CLIENT_ID_ONEDRIVE`, which wins if both are set |
 
 A tag-triggered release **will not publish unsigned APKs**: after the build, a
 gate fails the run if any `*-unsigned.apk` is present, so missing or wrong

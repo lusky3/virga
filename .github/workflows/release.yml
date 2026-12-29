@@ -148,7 +148,7 @@ jobs:
         # (The fdroid flavor is built by F-Droid's own servers from its recipe, not here.)
         env:
           VIRGA_OAUTH_CLIENT_ID_GDRIVE: ${{ secrets.OAUTH_CLIENT_ID_GDRIVE }}
-          VIRGA_OAUTH_CLIENT_ID_ONEDRIVE: ${{ secrets.OAUTH_CLIENT_ID_ONEDRIVE }}
+          VIRGA_OAUTH_CLIENT_ID_ONEDRIVE: ${{ secrets.VIRGA_OAUTH_CLIENT_ID_ONEDRIVE || secrets.OAUTH_CLIENT_ID_ONEDRIVE }}
           VIRGA_OAUTH_CLIENT_ID_DROPBOX: ${{ secrets.OAUTH_CLIENT_ID_DROPBOX }}
           VIRGA_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           # Key alias is non-sensitive and stored as an Actions *variable*.
@@ -166,7 +166,7 @@ jobs:
         # uploaded as a workflow artifact for manual Play Console upload.
         env:
           VIRGA_OAUTH_CLIENT_ID_GDRIVE: ${{ secrets.OAUTH_CLIENT_ID_GDRIVE }}
-          VIRGA_OAUTH_CLIENT_ID_ONEDRIVE: ${{ secrets.OAUTH_CLIENT_ID_ONEDRIVE }}
+          VIRGA_OAUTH_CLIENT_ID_ONEDRIVE: ${{ secrets.VIRGA_OAUTH_CLIENT_ID_ONEDRIVE || secrets.OAUTH_CLIENT_ID_ONEDRIVE }}
           VIRGA_OAUTH_CLIENT_ID_DROPBOX: ${{ secrets.OAUTH_CLIENT_ID_DROPBOX }}
           VIRGA_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           VIRGA_KEY_ALIAS: ${{ vars.RELEASE_KEY_ALIAS }}
