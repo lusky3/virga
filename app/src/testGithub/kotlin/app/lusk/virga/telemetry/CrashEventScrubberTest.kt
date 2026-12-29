@@ -95,4 +95,29 @@ class CrashEventScrubberTest {
 
         assertThat(out.contexts.isEmpty).isTrue()
     }
+
+    @Test
+    fun `tolerates missing message parts, stack traces and frame fields`() {
+        val event = SentryEvent().apply {
+            message = Message().apply { params = listOf("token=EXAMPLE_T") }
+            exceptions = listOf(
+                SentryException().apply { value = null },
+                SentryException().apply { stacktrace = SentryStackTrace(listOf(SentryStackFrame())) },
+            )
+        }
+
+        val out = CrashEventScrubber.scrub(event)
+
+        assertThat(out.message!!.params).containsExactly("token=<redacted>")
+        assertThat(out.message!!.formatted).isNull()
+        assertThat(out.exceptions!![0].value).isNull()
+        assertThat(out.exceptions!![1].stacktrace!!.frames!!.single().filename).isNull()
+    }
+
+    @Test
+    fun `an event without an OS context ends with none`() {
+        val event = SentryEvent().apply { contexts["culture"] = "en_US" }
+
+        assertThat(CrashEventScrubber.scrub(event).contexts.operatingSystem).isNull()
+    }
 }

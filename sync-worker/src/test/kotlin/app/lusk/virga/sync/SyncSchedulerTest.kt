@@ -19,6 +19,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
@@ -493,6 +494,15 @@ class SyncSchedulerTest {
 
         assertThat(info.tags).contains("manualrun")
         assertThat(waitingTaskIdsOf(listOf(info))).containsExactly(213L)
+    }
+
+    @Test
+    fun theMonitorListsAQueuedFirstTryAsWaitingAndNotRetrying() {
+        startNow(task(id = 231, intervalMinutes = null, wifiOnly = true), SyncOrigin.REQUESTED)
+        val monitor = SyncProgressMonitor(context)
+
+        assertThat(runBlocking { monitor.waitingTaskIds().first() }).containsExactly(231L)
+        assertThat(runBlocking { monitor.retryingTaskIds().first() }).isEmpty()
     }
 
     @Test

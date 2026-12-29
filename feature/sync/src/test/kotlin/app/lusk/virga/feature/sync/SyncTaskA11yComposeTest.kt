@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import app.lusk.virga.core.common.model.SyncDirection
@@ -58,6 +59,35 @@ class SyncTaskA11yComposeTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun cardSaysWhetherTheRunIsWaitingOrRetryingAndKeepsCancel() {
+        composeRule.setContent {
+            VirgaTheme {
+                SyncTaskCard(
+                    task = task,
+                    latestRun = null,
+                    selected = false,
+                    inSelectionMode = false,
+                    retrying = true,
+                    onSyncNow = {},
+                    onCancelSync = {},
+                    onToggleEnabled = {},
+                    onClick = {},
+                    onLongClick = {},
+                    onDuplicate = {},
+                    onEdit = {},
+                    onOpenHistory = {},
+                    onDelete = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText(
+            "Waiting to try again after an error. It will start by itself, or choose Run in the task list" +
+                " menu to start it now. It may still wait for a network connection.",
+        ).assertExists()
+        composeRule.onAllNodesWithContentDescription("Cancel sync").assertCountEquals(1)
     }
 
     @Test
