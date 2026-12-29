@@ -134,8 +134,8 @@ rclone needs real filesystem paths, which `content://` SAF URIs cannot provide.
   `MANAGE_EXTERNAL_STORAGE` (All files access), which lets it sync any folder
   including the SD-card root. On Android 8 to 10 that setting doesn't exist, so
   the app asks for the older storage permission instead. With it, Upload
-  mirrors on a real folder work, while Move and Download mirrors need a folder
-  chosen with the folder picker.
+  mirrors on a real folder work. Move and Download mirrors are not available
+  there, and a folder chosen with the folder picker supports copies only.
 - **Google Play:** the manifest strips `MANAGE_EXTERNAL_STORAGE`. You choose
   folders with Android's folder picker, and Virga copies them through a staging
   area before and after rclone runs. Syncing the whole SD-card root needs the
