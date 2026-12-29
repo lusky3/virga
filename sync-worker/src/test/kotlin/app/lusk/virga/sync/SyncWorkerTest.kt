@@ -102,6 +102,7 @@ class SyncWorkerTest {
         inFlightOverride: Boolean? = null,
         manual: Boolean = false,
         runAttemptCount: Int = 0,
+        automatic: Boolean = false,
         allFilesAccess: Boolean = true,
         mirrorProblem: String? = null,
     ): SyncWorker =
@@ -114,6 +115,7 @@ class SyncWorkerTest {
                 },
             )
             .setRunAttemptCount(runAttemptCount)
+            .setTags(if (automatic) listOf(TAG_AUTOMATIC_RUN, "syncall") else emptyList())
             .setWorkerFactory(object : androidx.work.WorkerFactory() {
                 override fun createWorker(
                     appContext: Context,
@@ -784,6 +786,54 @@ class SyncWorkerTest {
 
         assertThat(result).isEqualTo(ListenableWorker.Result.success())
         coVerify(exactly = 0) { executor.run(any(), any(), any(), any(), any()) }
+    }
+
+    private fun quietHoursNow() {
+        val nowMin = nowMinuteOfDay()
+        every { preferencesRepository.preferences } returns flowOf(
+            AppPreferences(
+                quietHoursEnabled = true,
+                quietHoursStartMinutes = nowMin,
+                quietHoursEndMinutes = (nowMin + 2) % 1440,
+            ),
+        )
+    }
+
+    @Test
+    fun automaticRun_insideQuietWindow_isHeldAndSucceedsWithoutCallingEngine() = runBlocking {
+        quietHoursNow()
+        val t = calendarSyncTask()
+        coEvery { taskRepository.getTask(TASK_ID) } returns t
+
+        val result = buildWorker(manual = true, automatic = true).doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+        coVerify(exactly = 1) { scheduler.holdAutomaticRun(t, match { TAG_AUTOMATIC_RUN in it && "syncall" in it }) }
+        coVerify(exactly = 0) { executor.run(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun automaticRun_insideQuietWindow_afterRealRetries_isHeldNotRetried() = runBlocking {
+        quietHoursNow()
+        val t = calendarSyncTask()
+        coEvery { taskRepository.getTask(TASK_ID) } returns t
+
+        val result = buildWorker(manual = true, automatic = true, runAttemptCount = 2).doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+        coVerify(exactly = 1) { scheduler.holdAutomaticRun(t, any()) }
+        coVerify(exactly = 0) { executor.run(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun scheduledAndUserRuns_insideQuietWindow_areNotHeldByTheAutomaticPath() = runBlocking {
+        quietHoursNow()
+        val t = calendarSyncTask()
+        coEvery { taskRepository.getTask(TASK_ID) } returns t
+
+        buildWorker(manual = false).doWork()
+
+        coVerify(exactly = 0) { scheduler.holdAutomaticRun(any(), any()) }
     }
 
     @Test

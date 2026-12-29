@@ -100,10 +100,12 @@ open class SyncWorker @AssistedInject constructor(
         // schedule is not lost. Return success so WorkManager doesn't retry/backoff.
         if ((!isManualRun || isAutomaticRun) && isWithinQuietHours()) {
             if (isAutomaticRun) {
-                // Nothing else will re-queue a one-off automatic run, so keep it pending and
-                // look again later instead of dropping the change that triggered it.
-                Log.i(TAG, "Deferred for quiet hours: task $taskId automatic run retries after the window.")
-                return Result.retry()
+                // Nothing else will re-queue a one-off automatic run. Queue it again to start
+                // when the window ends (Result.retry() would use the backoff, start hours
+                // late, and use up the run's retries), then finish this one.
+                Log.i(TAG, "Deferred for quiet hours: task $taskId automatic run held until the window ends.")
+                scheduler.holdAutomaticRun(task, tags)
+                return Result.success()
             }
             Log.i(TAG, "Deferred for quiet hours: task $taskId — skipping sync, next occurrence re-queued.")
             return Result.success()

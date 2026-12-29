@@ -38,6 +38,7 @@ class SyncSchedulerTest {
     private lateinit var scheduler: SyncScheduler
     private var blockWorkers = false
     @Volatile private var releaseWorkers = false
+    @Volatile private var workersSucceed = false
     private val preferencesRepository: PreferencesRepository = mockk {
         every { preferences } returns flowOf(AppPreferences())
     }
@@ -55,7 +56,7 @@ class SyncSchedulerTest {
                         workerClassName: String,
                         workerParameters: androidx.work.WorkerParameters,
                     ): androidx.work.ListenableWorker? =
-                        if (blockWorkers) BlockingWorker(appContext, workerParameters) { releaseWorkers } else null
+                        if (blockWorkers) BlockingWorker(appContext, workerParameters, { releaseWorkers }) { workersSucceed } else null
                 })
                 .build(),
         )
@@ -633,6 +634,90 @@ class SyncSchedulerTest {
         assertThat(infos).hasSize(1)
     }
 
+    // --- Automatic runs held for quiet hours (LUS-124) ---------------------------
+
+    /** An automatic run that is RUNNING inside quiet hours and queues itself again, as the worker does. */
+    private fun holdRunningAutomaticRun(task: SyncTask, extraTags: Set<String> = emptySet()): WorkInfo {
+        duringQuietHours()
+        blockWorkers = true
+        workersSucceed = true
+        val name = "sync_task_${task.id}_now"
+        stubTask(task)
+        runBlocking { scheduler.syncNow(task.id, SyncOrigin.AUTOMATIC) }
+        val running = workManager.getWorkInfosForUniqueWork(name).get().single()
+        startAndAwaitRunning(running.id)
+        runBlocking { scheduler.holdAutomaticRun(task, running.tags + extraTags) }
+        return running
+    }
+
+    private fun finishRunning(running: WorkInfo) {
+        releaseWorkers = true
+        awaitState(running.id, WorkInfo.State.SUCCEEDED)
+    }
+
+    private fun waitingRun(taskId: Long): WorkInfo =
+        workManager.getWorkInfosForUniqueWork("sync_task_${taskId}_now").get().single { !it.state.isFinished }
+
+    @Test
+    fun holdAutomaticRun_startsWhenQuietHoursEnd_withAFreshRetryCount() {
+        val running = holdRunningAutomaticRun(task(id = 230, intervalMinutes = null, wifiOnly = false))
+        finishRunning(running)
+
+        val held = waitingRun(230)
+        assertThat(held.id).isNotEqualTo(running.id)
+        assertThat(held.state).isEqualTo(WorkInfo.State.ENQUEUED)
+        assertThat(held.initialDelayMillis).isEqualTo(4L * 60 * 60 * 1000)
+        assertThat(held.runAttemptCount).isEqualTo(0)
+    }
+
+    @Test
+    fun holdAutomaticRun_keepsConditionsAutomaticTagAndOtherTags() {
+        val task = task(id = 231, intervalMinutes = null, wifiOnly = true, requiresCharging = true)
+        val running = holdRunningAutomaticRun(task, setOf(TAG_SYNC_ALL, "syncgroup:photos"))
+        finishRunning(running)
+
+        val held = waitingRun(231)
+        assertThat(held.constraints.requiredNetworkType).isEqualTo(NetworkType.UNMETERED)
+        assertThat(held.constraints.requiresCharging()).isTrue()
+        assertThat(held.constraints.requiresStorageNotLow()).isTrue()
+        assertThat(held.tags).containsAtLeast("automaticrun", "manualrun", TAG_SYNC_ALL, "syncgroup:photos")
+    }
+
+    @Test
+    fun holdAutomaticRun_aSecondAutomaticTriggerDoesNotAddAnotherRun() {
+        val running = holdRunningAutomaticRun(task(id = 232, intervalMinutes = null, wifiOnly = false))
+        finishRunning(running)
+        val held = waitingRun(232)
+
+        runBlocking { scheduler.syncNow(232, SyncOrigin.AUTOMATIC) }
+
+        assertThat(alive().map { it.id }).containsExactly(held.id)
+    }
+
+    @Test
+    fun holdAutomaticRun_aUserRequestReplacesTheHeldRun() {
+        val running = holdRunningAutomaticRun(task(id = 233, intervalMinutes = null, wifiOnly = false))
+        finishRunning(running)
+        val held = waitingRun(233)
+
+        runBlocking { scheduler.syncNow(233, SyncOrigin.REQUESTED) }
+
+        val now = waitingRun(233)
+        assertThat(now.id).isNotEqualTo(held.id)
+        assertThat(now.initialDelayMillis).isEqualTo(0L)
+        assertThat(alive()).hasSize(1)
+    }
+
+    @Test
+    fun holdAutomaticRun_cancelRemovesTheHeldRun() {
+        val running = holdRunningAutomaticRun(task(id = 234, intervalMinutes = null, wifiOnly = false))
+        finishRunning(running)
+
+        runBlocking { scheduler.cancelRun(234) }
+
+        assertThat(alive()).isEmpty()
+    }
+
     // --- Reliable calendar schedules (LUS-72) -----------------------------------
 
     /** Every WorkInfo this test's SyncWorker requests produced, whatever their unique names. */
@@ -1107,9 +1192,10 @@ private class BlockingWorker(
     context: Context,
     params: androidx.work.WorkerParameters,
     private val release: () -> Boolean,
+    private val succeed: () -> Boolean = { false },
 ) : androidx.work.CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         while (!release()) kotlinx.coroutines.delay(20)
-        return Result.failure()
+        return if (succeed()) Result.success() else Result.failure()
     }
 }

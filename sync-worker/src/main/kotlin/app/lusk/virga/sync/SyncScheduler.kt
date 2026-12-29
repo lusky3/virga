@@ -66,14 +66,31 @@ class SyncScheduler @Inject constructor(
         enqueueNow(task, origin, emptySet())
     }
 
-    private suspend fun enqueueNow(task: SyncTask, origin: SyncOrigin, tags: Set<String>) {
-        val policy = if (task.backoffExponential) BackoffPolicy.EXPONENTIAL else BackoffPolicy.LINEAR
+    /**
+     * Queues the automatic run that [SyncWorker] is currently executing to start again when
+     * quiet hours end, with a fresh retry count, so the caller can finish with success. The
+     * new run is appended to the unique name its caller still runs under: KEEP would drop it
+     * and REPLACE would cancel the caller. [tags] are the caller's, so the held run keeps its
+     * "sync all" and group tags. Conditions, backoff, the automatic tag and the delay are
+     * rebuilt exactly as for a new automatic trigger.
+     */
+    internal suspend fun holdAutomaticRun(task: SyncTask, tags: Set<String>) {
+        enqueueNow(task, SyncOrigin.AUTOMATIC, tags, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    }
+
+    private suspend fun enqueueNow(
+        task: SyncTask,
+        origin: SyncOrigin,
+        tags: Set<String>,
+        policy: ExistingWorkPolicy? = null,
+    ) {
+        val backoff = if (task.backoffExponential) BackoffPolicy.EXPONENTIAL else BackoffPolicy.LINEAR
         val builder = OneTimeWorkRequestBuilder<SyncWorker>()
             .addTag(taskTag(task.id))
             .addTag(TAG_MANUAL_RUN)
             .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to task.id, SyncWorker.KEY_MANUAL to true))
             .setConstraints(task.constraintsFor(origin))
-            .setBackoffCriteria(policy, task.backoffSeconds, TimeUnit.SECONDS)
+            .setBackoffCriteria(backoff, task.backoffSeconds, TimeUnit.SECONDS)
         if (origin == SyncOrigin.AUTOMATIC) {
             builder.addTag(TAG_AUTOMATIC_RUN)
             // Quiet hours apply to automatic triggers: hold the run until the window ends
@@ -83,7 +100,7 @@ class SyncScheduler @Inject constructor(
         }
         tags.forEach { builder.addTag(it) }
         val name = uniqueName(task.id) + "_now"
-        workManager.enqueueUniqueWork(name, existingPolicyFor(name, origin), builder.build())
+        workManager.enqueueUniqueWork(name, policy ?: existingPolicyFor(name, origin), builder.build())
     }
 
     /**
