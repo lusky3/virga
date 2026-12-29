@@ -42,9 +42,9 @@ jobs:
       status: ${{ github.event.workflow_run.conclusion }}
       # Releases start as drafts, so a finished Release run is a build for the
       # owner to test, not a published version. Say so instead of announcing one.
-      title: "${{ github.event.workflow_run.name == 'Release' && 'Release draft built' || github.event.workflow_run.name }} — ${{ github.event.workflow_run.conclusion }}"
+      title: "${{ github.event.workflow_run.name == 'Release' && 'Release build' || github.event.workflow_run.name }} — ${{ github.event.workflow_run.conclusion }}"
       description: |
-        ${{ github.event.workflow_run.name == 'Release' && '**Draft only: not published yet. Test it and publish it on GitHub.**' || '' }}
+        ${{ github.event.workflow_run.name == 'Release' && '**This is a build, not a published version. New releases start as drafts; check the release on GitHub before publishing it.**' || '' }}
         **Repository:** ${{ github.repository }}
         **Branch:** ${{ github.event.workflow_run.head_branch }}
         **Triggered by:** ${{ github.event.workflow_run.actor.login }}
