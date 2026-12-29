@@ -50,7 +50,7 @@ internal object CrashEventScrubber {
         event.request = null
         event.serverName = null
         event.dist = null
-        event.modules = null
+        event.setModules(null)
     }
 
     private fun redact(text: String): String = Redaction.secretsAndPaths(text)
