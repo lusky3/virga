@@ -1,0 +1,7 @@
+0.4.0
+
+• Backups are safer: a Mirror no longer wipes its destination when the source is empty or unreadable, and it stops after 100 deletions unless you raise the limit
+• Scheduled backups keep running after a failed run, and Cancel keeps the schedule
+• Wi-Fi only and charging only now apply to every way of starting a sync
+• Crash reporting is off after this update (turn it on in Settings; not in F-Droid)
+• App Lock now covers sharing, widget setup and Sync all

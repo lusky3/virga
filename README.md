@@ -22,7 +22,7 @@ with your credentials encrypted on the device.
 
 </div>
 
-> Status: 0.3.1 pre-release, built on rclone 1.76.1. The engine, data layer,
+> Status: pre-release, built on rclone 1.76.1. The engine, data layer,
 > background sync, and the full screen set are implemented and tested. See
 > [Project status](#project-status) for what's done and what's still open.
 
@@ -211,8 +211,8 @@ into git. To provide your own:
 Tagging a commit with `vX.Y.Z` (or running the `Release` workflow manually)
 builds the per-ABI `github` release APKs (`arm64-v8a`, `armeabi-v7a`,
 `x86_64`), signs them with a keystore stored in repo secrets, generates a
-`SHA256SUMS.txt`, and publishes them as a GitHub Release with auto-generated
-notes. It also builds the signed Play bundle (`bundlePlayRelease`) and keeps it as
+`SHA256SUMS.txt`, and creates a draft GitHub Release with auto-generated
+notes, which is published by hand. It also builds the signed Play bundle (`bundlePlayRelease`) and keeps it as
 a workflow artifact for upload to the Play Console; it isn't attached to the
 release. The F-Droid build is made by F-Droid from the source. See [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
@@ -235,8 +235,15 @@ must match `vMAJOR.MINOR(.PATCH)(-suffix)?`; the workflow rejects anything else,
 which also blocks shell injection via a crafted tag.
 
 Per-release notes can be written ahead of time at `docs/release/<tag>.md`; if
-present they become the GitHub Release body (otherwise the body is auto-
-generated from commits since the previous tag).
+present they become the GitHub Release body, with GitHub's list of pull requests
+added below it.
+
+The workflow creates the release as a **draft**. Install the signed APK from the
+draft over the previous version, check that tasks and accounts survive, then
+press Publish on GitHub. Re-running the workflow for the same tag updates the
+draft (or the published release) instead of adding a second one. The in-app
+update check reads `releases/latest`, which ignores drafts, so nobody is told
+about a version until it is published.
 
 ## Project status
 
