@@ -350,19 +350,23 @@ class SyncTaskSummaryDialogTest {
     }
 
     @Test
-    fun previewDialog_downloadMirror_composesPhoneSideWarnings() {
+    fun previewDialog_downloadMirrorWithDeletions_composesPhoneSideCount() {
         val download = task.copy(direction = SyncDirection.DOWNLOAD)
-        val counted = DryRunResult(filesToTransfer = 1, bytesToTransfer = 8L, errors = 0, filesToDelete = 2)
-        val vm = buildViewModel(dryRunResult = counted, viewedTask = download)
+        val result = DryRunResult(filesToTransfer = 1, bytesToTransfer = 8L, errors = 0, filesToDelete = 2)
+        val vm = buildViewModel(dryRunResult = result, viewedTask = download)
         composeRule.runOnUiThread { vm.load(1L) }
-        renderAndOpenDialog(vm) { vm._dryRunResultForTest(counted) }
+        renderAndOpenDialog(vm) { vm._dryRunResultForTest(result) }
         composeRule.runOnUiThread { vm.dismissPreview() }
+    }
 
-        val qualitative = DryRunResult(filesToTransfer = 1, bytesToTransfer = 8L, errors = 0, mirrors = true)
-        val vm2 = buildViewModel(dryRunResult = qualitative, viewedTask = download)
-        composeRule.runOnUiThread { vm2.load(1L) }
-        renderAndOpenDialog(vm2) { vm2._dryRunResultForTest(qualitative) }
-        composeRule.runOnUiThread { vm2.dismissPreview() }
+    @Test
+    fun previewDialog_downloadMirror_composesPhoneSideWarning() {
+        val download = task.copy(direction = SyncDirection.DOWNLOAD)
+        val result = DryRunResult(filesToTransfer = 1, bytesToTransfer = 8L, errors = 0, mirrors = true)
+        val vm = buildViewModel(dryRunResult = result, viewedTask = download)
+        composeRule.runOnUiThread { vm.load(1L) }
+        renderAndOpenDialog(vm) { vm._dryRunResultForTest(result) }
+        composeRule.runOnUiThread { vm.dismissPreview() }
     }
 
     @Test
