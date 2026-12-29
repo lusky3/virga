@@ -54,6 +54,7 @@ class SyncTaskSummaryViewModelTest {
     private val progressMonitor: SyncProgressMonitor = mockk(relaxed = true) {
         every { progressFor(any()) } returns progressFlow
         every { waitingTaskIds() } returns waitingFlow
+        every { retryingTaskIds() } returns kotlinx.coroutines.flow.flowOf(emptySet())
     }
     private val dryRunUseCase: DryRunUseCase = mockk(relaxed = true)
     private val checkUseCase: CheckUseCase = mockk(relaxed = true)

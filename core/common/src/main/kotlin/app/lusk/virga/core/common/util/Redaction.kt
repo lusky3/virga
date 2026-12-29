@@ -27,6 +27,10 @@ object Redaction {
     private val SECRET = Regex(
         "(?i)[\"']?\\b($KEYS)\\b[\"']?\\s*[=:]\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|\\S+)",
     )
+
+    // A key whose value is a `{...}` object (rclone's `token = {"access_token": ...}`). The
+    // value is consumed by a brace scan, because a regex cannot match nested braces.
+    private val BRACE_KEY = Regex("(?i)[\"']?\\b($KEYS)\\b[\"']?\\s*[=:]\\s*(?=\\{)")
     private val AUTH_HEADER = Regex(
         "(?i)\\b(authorization)\\b[\"']?\\s*[=:]\\s*[\"']?(?:(?:bearer|basic|token)\\s+)?\\S+",
     )
@@ -40,8 +44,38 @@ object Redaction {
     private val URI = Regex("""content://\S*""")
     private val PATH = Regex("""(/storage/|/data/|/sdcard/)(?:(?:[^\n\t"<>|*?:]|:(?=\S))*[^\s"<>|*?:])?""")
 
+    /** Index just past the `}` closing the object that opens at [start], or the end if it is cut off. */
+    private fun braceValueEnd(text: String, start: Int): Int {
+        var depth = 0
+        var quote = '\u0000'
+        var i = start
+        while (i < text.length) {
+            val c = text[i]
+            when {
+                c == '\\' && quote != '\u0000' -> i++
+                quote != '\u0000' -> if (c == quote) quote = '\u0000'
+                c == '"' || c == '\'' -> quote = c
+                c == '{' -> depth++
+                c == '}' && --depth == 0 -> return i + 1
+            }
+            i++
+        }
+        return text.length
+    }
+
+    private fun redactBraceValues(text: String): String {
+        val out = StringBuilder()
+        var from = 0
+        while (true) {
+            val m = BRACE_KEY.find(text, from) ?: break
+            out.append(text, from, m.range.first).append(m.groupValues[1]).append("=<redacted>")
+            from = braceValueEnd(text, m.range.last + 1)
+        }
+        return out.append(text, from, text.length).toString()
+    }
+
     fun secrets(text: String): String {
-        val noHeaders = AUTH_HEADER.replace(text) { "${it.groupValues[1]}=<redacted>" }
+        val noHeaders = AUTH_HEADER.replace(redactBraceValues(text)) { "${it.groupValues[1]}=<redacted>" }
         val noKeys = SECRET.replace(noHeaders) { "${it.groupValues[1]}=<redacted>" }
         return BEARER.replace(noKeys, "Bearer <redacted>")
     }

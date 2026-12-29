@@ -122,6 +122,9 @@ class SyncScheduler @Inject constructor(
         // request, and a user request replaces a waiting automatic one (which may be held for
         // quiet hours). The check and the enqueue are not atomic; if the run starts in
         // between, REPLACE would cancel it, so only replace work that is still waiting.
+        // A run that failed and waits for its next try (up to hours of backoff) is not
+        // transferring anything, so a request from the user replaces it and starts now.
+        if (live.all { isRetryingInfo(it) }) return ExistingWorkPolicy.REPLACE
         val allWaiting = live.all {
             it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.BLOCKED
         }

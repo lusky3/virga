@@ -412,7 +412,12 @@ class RcloneEngineImpl @Inject constructor(
     override suspend fun hasFiles(remote: String, path: String, filter: SourceFilter): Boolean =
         withLease { d ->
             val result = try {
-                rc(d, "operations/list", hasFilesParams(remote, path, filter))
+                // Lists the whole source and says nothing until done, so it gets far longer than
+                // the normal 60 s read limit; user cancellation still aborts the HTTP call.
+                apiClient.callLongRunning(
+                    d.baseUrl, d.user, d.pass, "operations/list", hasFilesParams(remote, path, filter),
+                    HAS_FILES_TIMEOUT_MS,
+                )
             } catch (e: VirgaError.Rclone) {
                 // rc() wraps every non-2xx answer alike: tell a timeout from a real failure.
                 throw classifyJobError(e.message.orEmpty())
@@ -1012,6 +1017,8 @@ class RcloneEngineImpl @Inject constructor(
 
     private companion object {
         const val TAG = "RcloneEngine"
+        // Read limit for the mirror's source check (hasFiles): 30 minutes.
+        const val HAS_FILES_TIMEOUT_MS = 30L * 60 * 1000
         // rclone's accepted --dedupe-mode values (rclone v1.74). Guards dedupe()'s
         // boundary so only a known mode reaches the daemon.
         val VALID_DEDUPE_MODES = setOf(

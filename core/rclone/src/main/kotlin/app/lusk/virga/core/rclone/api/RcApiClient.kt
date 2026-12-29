@@ -2,6 +2,9 @@ package app.lusk.virga.core.rclone.api
 
 import app.lusk.virga.core.common.error.VirgaError
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -10,7 +13,9 @@ import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * Thin client for the rclone remote-control HTTP+JSON API. Every endpoint is a
@@ -33,6 +38,32 @@ class RcApiClient(
         pass: String,
         command: String,
         params: JsonObject = JsonObject(emptyMap()),
+    ): JsonObject = execute(baseUrl, user, pass, command, params, httpClient)
+
+    /**
+     * Like [call] for a command that sends nothing until it has finished (listing a
+     * huge folder): waits up to [readTimeoutMs] for the answer instead of the client's
+     * default. Cancelling the calling coroutine aborts the HTTP call right away.
+     */
+    suspend fun callLongRunning(
+        baseUrl: String,
+        user: String,
+        pass: String,
+        command: String,
+        params: JsonObject,
+        readTimeoutMs: Long,
+    ): JsonObject = execute(
+        baseUrl, user, pass, command, params,
+        httpClient.newBuilder().readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS).build(),
+    )
+
+    private suspend fun execute(
+        baseUrl: String,
+        user: String,
+        pass: String,
+        command: String,
+        params: JsonObject,
+        client: OkHttpClient,
     ): JsonObject = withContext(Dispatchers.IO) {
         val body = json.encodeToString(JsonObject.serializer(), params)
             .toRequestBody(null)
@@ -48,34 +79,47 @@ class RcApiClient(
             .post(body)
             .build()
 
-        try {
-            httpClient.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw VirgaError.Rclone(
-                        exitCode = response.code,
-                        message = rcErrorMessage(text, response.code),
-                    )
-                }
-                if (text.isBlank()) {
-                    JsonObject(emptyMap())
-                } else {
-                    // A 2xx with a malformed body would otherwise throw a raw
-                    // SerializationException, breaking the "throws only VirgaError"
-                    // contract every caller relies on.
-                    runCatching { json.parseToJsonElement(text).asObjectOrEmpty() }
-                        .getOrElse { e ->
-                            throw VirgaError.Rclone(
-                                exitCode = response.code,
-                                message = "rclone returned malformed JSON",
-                                cause = e,
-                            )
-                        }
+        val httpCall = client.newCall(request)
+        coroutineScope {
+            // execute() blocks and ignores coroutine cancellation: this watcher aborts the
+            // HTTP call the moment the caller is cancelled.
+            val watcher = launch {
+                try {
+                    awaitCancellation()
+                } finally {
+                    httpCall.cancel()
                 }
             }
-        } catch (e: IOException) {
-            throw VirgaError.Network("Could not reach rclone daemon: ${e.message}", e)
+            try {
+                httpCall.execute().use { response -> parseResponse(response) }
+            } catch (e: IOException) {
+                throw VirgaError.Network("Could not reach rclone daemon: ${e.message}", e)
+            } finally {
+                watcher.cancel()
+            }
         }
+    }
+
+    private fun parseResponse(response: Response): JsonObject {
+        val text = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            throw VirgaError.Rclone(
+                exitCode = response.code,
+                message = rcErrorMessage(text, response.code),
+            )
+        }
+        if (text.isBlank()) return JsonObject(emptyMap())
+        // A 2xx with a malformed body would otherwise throw a raw
+        // SerializationException, breaking the "throws only VirgaError"
+        // contract every caller relies on.
+        return runCatching { json.parseToJsonElement(text).asObjectOrEmpty() }
+            .getOrElse { e ->
+                throw VirgaError.Rclone(
+                    exitCode = response.code,
+                    message = "rclone returned malformed JSON",
+                    cause = e,
+                )
+            }
     }
 
     private fun rcErrorMessage(body: String, code: Int): String =

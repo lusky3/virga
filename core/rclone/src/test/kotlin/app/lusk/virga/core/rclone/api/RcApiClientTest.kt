@@ -2,6 +2,10 @@ package app.lusk.virga.core.rclone.api
 
 import app.lusk.virga.core.common.error.VirgaError
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,6 +18,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.TimeUnit
 
 class RcApiClientTest {
 
@@ -116,5 +121,45 @@ class RcApiClientTest {
             client.call(baseUrl, "wrong", "creds", "rc/noop")
         }
         assertThat(ex.exitCode).isEqualTo(401)
+    }
+
+    // --- Long-running calls ---
+
+    @Test fun `callLongRunning waits past the default read timeout`() = runTest {
+        val shortClient = RcApiClient(OkHttpClient.Builder().readTimeout(200, TimeUnit.MILLISECONDS).build())
+        server.enqueue(MockResponse().setBody("""{"list":[]}""").setBodyDelay(700, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setBody("""{"list":[]}""").setBodyDelay(700, TimeUnit.MILLISECONDS))
+
+        val slow = runCatching { shortClient.call(baseUrl, "u", "p", "operations/list") }.exceptionOrNull()
+        val result = shortClient.callLongRunning(
+            baseUrl, "u", "p", "operations/list", JsonObject(emptyMap()), readTimeoutMs = 10_000,
+        )
+
+        assertThat(slow).isInstanceOf(VirgaError.Network::class.java)
+        assertThat(result["list"]).isNotNull()
+    }
+
+    @Test fun `callLongRunning still times out at its own limit`() = runTest {
+        server.enqueue(MockResponse().setBody("{}").setBodyDelay(2, TimeUnit.SECONDS))
+
+        val err = runCatching {
+            client.callLongRunning(baseUrl, "u", "p", "operations/list", JsonObject(emptyMap()), readTimeoutMs = 200)
+        }.exceptionOrNull()
+
+        assertThat(err).isInstanceOf(VirgaError.Network::class.java)
+    }
+
+    @Test fun `cancelling the caller aborts the HTTP call promptly`() = runBlocking {
+        server.enqueue(MockResponse().setBody("{}").setBodyDelay(20, TimeUnit.SECONDS))
+        val started = System.nanoTime()
+
+        val job = launch(Dispatchers.Default) {
+            client.callLongRunning(baseUrl, "u", "p", "operations/list", JsonObject(emptyMap()), 60_000)
+        }
+        server.takeRequest()
+        job.cancelAndJoin()
+
+        assertThat(job.isCancelled).isTrue()
+        assertThat((System.nanoTime() - started) / 1_000_000_000).isLessThan(10)
     }
 }

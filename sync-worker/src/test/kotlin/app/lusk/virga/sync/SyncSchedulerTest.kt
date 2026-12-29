@@ -496,6 +496,29 @@ class SyncSchedulerTest {
     }
 
     @Test
+    fun aRunQueuedForAnotherTryIsRetryingNotWaiting() {
+        val first = startNow(task(id = 230, intervalMinutes = null), SyncOrigin.REQUESTED)
+        val retry = WorkInfo(
+            id = first.id,
+            state = WorkInfo.State.ENQUEUED,
+            tags = first.tags,
+            runAttemptCount = 2,
+        )
+
+        assertThat(retryingTaskIdsOf(listOf(retry))).containsExactly(230L)
+        assertThat(waitingTaskIdsOf(listOf(retry))).isEmpty()
+        assertThat(isRetryingInfo(first)).isFalse()
+        assertThat(retryingTaskIdsOf(listOf(first))).isEmpty()
+        val running = WorkInfo(
+            id = first.id,
+            state = WorkInfo.State.RUNNING,
+            tags = first.tags,
+            runAttemptCount = 2,
+        )
+        assertThat(isRetryingInfo(running)).isFalse()
+    }
+
+    @Test
     fun syncNow_automatic_doesNotReplaceARequestThatIsAlreadyWaiting() {
         val task = task(id = 214, intervalMinutes = null, wifiOnly = false)
         val first = startNow(task, SyncOrigin.REQUESTED)

@@ -218,6 +218,7 @@ fun SyncTasksScreen(
                                     latestRun = latestRun,
                                     liveProgress = liveProgress,
                                     waiting = task.id in state.waitingIds,
+                                    retrying = task.id in state.retryingIds,
                                     selected = task.id in state.selectedIds,
                                     inSelectionMode = inSelectionMode,
                                     onSyncNow = { viewModel.syncNow(task.id) },

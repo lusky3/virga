@@ -59,6 +59,8 @@ data class SyncTasksUiState(
     val anyRunActive: Boolean = false,
     /** Tasks whose sync is queued and waiting for Wi-Fi, charging or quiet hours to end. */
     val waitingIds: Set<Long> = emptySet(),
+    /** Tasks whose last try failed and whose next try is queued. */
+    val retryingIds: Set<Long> = emptySet(),
     /** Derived overall status for the home header hero (BRAND §10). */
     val homeStatus: HomeStatus = HomeStatus.Idle,
     /** Total bytes transferred across all lifetime runs (from StatsRepository). */
@@ -106,9 +108,10 @@ class SyncTasksViewModel @Inject constructor(
                 combine(_controls, _message, statsRepository.stats) { controls, msg, stats ->
                     Triple(controls, msg, stats)
                 },
-                progressMonitor.waitingTaskIds(),
+                combine(progressMonitor.waitingTaskIds(), progressMonitor.retryingTaskIds()) { w, r -> w to r },
             ) { (controls, msg, stats), waiting -> Pair(Triple(controls, msg, stats), waiting) },
-        ) { (tasks, runs, conflicts), (aux, waiting) ->
+        ) { (tasks, runs, conflicts), (aux, waitingAndRetrying) ->
+            val (waiting, retrying) = waitingAndRetrying
             val (controls, msg, stats) = aux
             val latestRuns = runs
                 .groupBy { it.taskId }
@@ -135,6 +138,7 @@ class SyncTasksViewModel @Inject constructor(
                     it.status == SyncStatus.RUNNING || it.status == SyncStatus.QUEUED
                 },
                 waitingIds = waiting,
+                retryingIds = retrying,
                 homeStatus = deriveHomeStatus(tasks, latestRuns),
                 lifetimeBytes = stats.totalBytesTransferred,
                 lifetimeRuns = stats.totalRuns,

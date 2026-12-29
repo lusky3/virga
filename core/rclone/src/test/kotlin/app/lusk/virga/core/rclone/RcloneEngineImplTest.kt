@@ -1838,7 +1838,7 @@ class RcloneEngineImplTest {
         coEvery { daemonManager.start(any()) } returns fakeDaemon
         every { daemonManager.isAlive(fakeDaemon) } returns true
         val body = slot<kotlinx.serialization.json.JsonObject>()
-        coEvery { apiClient.call(any(), any(), any(), "operations/list", capture(body)) } returns buildJsonObject {
+        coEvery { apiClient.callLongRunning(any(), any(), any(), "operations/list", capture(body), any()) } returns buildJsonObject {
             put("list", kotlinx.serialization.json.buildJsonArray {
                 add(buildJsonObject { put("Name", "a.jpg"); put("IsDir", false) })
             })
@@ -1859,7 +1859,7 @@ class RcloneEngineImplTest {
         coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
         coEvery { daemonManager.start(any()) } returns fakeDaemon
         every { daemonManager.isAlive(fakeDaemon) } returns true
-        coEvery { apiClient.call(any(), any(), any(), "operations/list", any()) } throws
+        coEvery { apiClient.callLongRunning(any(), any(), any(), "operations/list", any(), any()) } throws
             VirgaError.Rclone(message = "couldn't list: i/o timeout")
         engine.startDaemon()
 
@@ -1872,7 +1872,7 @@ class RcloneEngineImplTest {
         coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
         coEvery { daemonManager.start(any()) } returns fakeDaemon
         every { daemonManager.isAlive(fakeDaemon) } returns true
-        coEvery { apiClient.call(any(), any(), any(), "operations/list", any()) } returns
+        coEvery { apiClient.callLongRunning(any(), any(), any(), "operations/list", any(), any()) } returns
             buildJsonObject { put("list", kotlinx.serialization.json.buildJsonArray { }) }
         engine.startDaemon()
 

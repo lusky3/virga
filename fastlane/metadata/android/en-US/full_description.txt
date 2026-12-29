@@ -3,15 +3,15 @@ rclone engine, which is bundled in the app.
 
 Features:
 
-* One-way (upload/download) and two-way (bisync) synchronization. Two-way,
-  Move and Preview need a folder on the phone's storage, not one chosen with
-  the folder picker
+* One-way (upload/download) synchronization
+* Two-way (bisync) synchronization, Move and Preview of changes: GitHub and
+  F-Droid versions only (they need a folder on the phone's storage, which the
+  Google Play version can't use)
 * Scheduled background sync with Wi-Fi-only, charging and quiet-hours settings
 * Per-task bandwidth limits, separately for Wi-Fi and mobile data
 * Sign in to Google Drive, OneDrive and Dropbox, add other rclone providers, or
   import an existing rclone.conf from desktop
-* Preview changes before a run, and a warning and confirmation before Mirror
-  or Move can delete files
+* A warning and confirmation before Mirror or Move can delete files
 * Credentials stored encrypted at rest using the Android Keystore
 * Material 3 design with dynamic color and dark mode
 

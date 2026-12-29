@@ -115,6 +115,7 @@ fun SyncTaskSummaryScreen(
                 runs = state.runs,
                 liveProgress = state.liveProgress,
                 waiting = state.waiting,
+                retrying = state.retrying,
                 previewAvailable = viewModel.previewAvailable(),
                 previewRunning = dryRun.running,
                 verify = VerifyActionState(
@@ -137,6 +138,8 @@ fun SyncTaskSummaryScreen(
     // "Run for real" confirm.
     dryRun.result?.let { result ->
         val err = result.error
+        // A Download mirror deletes on the phone, an Upload mirror on the cloud side.
+        val deletesOnPhone = state.task?.direction == app.lusk.virga.core.common.model.SyncDirection.DOWNLOAD
         AlertDialog(
             onDismissRequest = viewModel::dismissPreview,
             title = { Text(stringResource(R.string.sync_preview_title)) },
@@ -160,7 +163,11 @@ fun SyncTaskSummaryScreen(
                         if (result.filesToDelete > 0) {
                             Text(
                                 text = pluralStringResource(
-                                    R.plurals.sync_preview_deletions,
+                                    if (deletesOnPhone) {
+                                        R.plurals.sync_preview_deletions_phone
+                                    } else {
+                                        R.plurals.sync_preview_deletions
+                                    },
                                     result.filesToDelete,
                                     result.filesToDelete,
                                 ),
@@ -168,7 +175,13 @@ fun SyncTaskSummaryScreen(
                             )
                         } else if (result.mirrors) {
                             Text(
-                                text = stringResource(R.string.sync_preview_mirror_warning),
+                                text = stringResource(
+                                    if (deletesOnPhone) {
+                                        R.string.sync_preview_mirror_warning_download
+                                    } else {
+                                        R.string.sync_preview_mirror_warning
+                                    },
+                                ),
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -355,6 +368,7 @@ private fun SummaryContent(
     runs: List<SyncRun>,
     liveProgress: SyncProgress?,
     waiting: Boolean,
+    retrying: Boolean,
     previewAvailable: Boolean,
     previewRunning: Boolean,
     verify: VerifyActionState,
@@ -386,10 +400,12 @@ private fun SummaryContent(
             if (liveProgress != null) {
                 Spacer(Modifier.height(VirgaSpacing.md))
                 LiveSyncPanel(progress = liveProgress)
-            } else if (waiting) {
+            } else if (waiting || retrying) {
                 Spacer(Modifier.height(VirgaSpacing.md))
                 Text(
-                    text = stringResource(R.string.sync_task_waiting_note),
+                    text = stringResource(
+                        if (retrying) R.string.sync_task_retrying_note else R.string.sync_task_waiting_note,
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -56,6 +56,7 @@ internal fun SyncTaskCard(
     inSelectionMode: Boolean,
     liveProgress: SyncProgress? = null,
     waiting: Boolean = false,
+    retrying: Boolean = false,
     onSyncNow: () -> Unit,
     onCancelSync: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
@@ -134,9 +135,11 @@ internal fun SyncTaskCard(
                 )
                 if (liveProgress != null) {
                     LiveProgressLine(progress = liveProgress)
-                } else if (waiting) {
+                } else if (waiting || retrying) {
                     Text(
-                        text = stringResource(R.string.sync_task_waiting_note),
+                        text = stringResource(
+                            if (retrying) R.string.sync_task_retrying_note else R.string.sync_task_waiting_note,
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

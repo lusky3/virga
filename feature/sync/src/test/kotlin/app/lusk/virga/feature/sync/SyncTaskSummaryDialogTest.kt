@@ -90,6 +90,7 @@ class SyncTaskSummaryDialogTest {
         val monitor: SyncProgressMonitor = mockk(relaxed = true) {
             every { progressFor(any()) } returns flowOf(null)
             every { waitingTaskIds() } returns flowOf(emptySet())
+            every { retryingTaskIds() } returns kotlinx.coroutines.flow.flowOf(emptySet())
         }
         val checkUseCase: CheckUseCase = mockk(relaxed = true) {
             every { isAvailableFor(any()) } returns true
@@ -185,6 +186,7 @@ class SyncTaskSummaryDialogTest {
             mockk(relaxed = true) {
                 every { progressFor(any()) } returns flowOf(null)
                 every { waitingTaskIds() } returns flowOf(emptySet())
+                every { retryingTaskIds() } returns kotlinx.coroutines.flow.flowOf(emptySet())
             },
             dryRunUseCase,
             checkUseCase,
@@ -233,6 +235,7 @@ class SyncTaskSummaryDialogTest {
             mockk(relaxed = true) {
                 every { progressFor(any()) } returns flowOf(null)
                 every { waitingTaskIds() } returns flowOf(emptySet())
+                every { retryingTaskIds() } returns kotlinx.coroutines.flow.flowOf(emptySet())
             },
             mockk(relaxed = true) { every { isAvailableFor(any()) } returns true },
             checkUseCase,
