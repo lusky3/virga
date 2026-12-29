@@ -279,6 +279,23 @@ jobs:
           # Fail loudly if a path/flavor regression produces no APKs, rather than
           # silently uploading an empty artifact.
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload F-Droid APKs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fdroid-debug-apks
+          path: app/build/outputs/apk/fdroid/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Play APKs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: play-debug-apks
+          path: app/build/outputs/apk/play/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
 
   secret-scan:
     # GitGuardian secret scanning over the commit range. Independent of the build

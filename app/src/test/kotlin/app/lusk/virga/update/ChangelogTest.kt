@@ -24,17 +24,17 @@ class ChangelogTest {
     // --- releaseNotes ---
 
     @Test
-    fun `releaseNotes returns four entries`() {
+    fun `releaseNotes returns five entries`() {
         val notes = releaseNotes(resources)
 
-        assertThat(notes).hasSize(4)
+        assertThat(notes).hasSize(5)
     }
 
     @Test
-    fun `releaseNotes first entry is version 0_3_1 (newest first)`() {
+    fun `releaseNotes first entry is version 0_4_0 (newest first)`() {
         val notes = releaseNotes(resources)
 
-        assertThat(notes.first().versionName).isEqualTo("0.3.1")
+        assertThat(notes.first().versionName).isEqualTo("0.4.0")
     }
 
     @Test

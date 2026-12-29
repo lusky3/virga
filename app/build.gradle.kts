@@ -132,9 +132,9 @@ android {
         // published build carries the real version. The defaults track the current
         // release as a local/non-CI fallback and are kept in sync: versionName
         // MAJOR.MINOR.PATCH and versionCode MAJOR*10000 + MINOR*100 + PATCH
-        // (0.3.1 -> 301, which the app convention plugin expands per-ABI to 3010-3013).
-        versionCode = System.getenv("VIRGA_VERSION_CODE")?.toIntOrNull() ?: 301
-        versionName = System.getenv("VIRGA_VERSION_NAME") ?: "0.3.1"
+        // (0.4.0 -> 400, which the app convention plugin expands per-ABI to 4000-4003).
+        versionCode = System.getenv("VIRGA_VERSION_CODE")?.toIntOrNull() ?: 400
+        versionName = System.getenv("VIRGA_VERSION_NAME") ?: "0.4.0"
         testInstrumentationRunner = "app.lusk.virga.HiltTestRunner"
         vectorDrawables { useSupportLibrary = true }
 

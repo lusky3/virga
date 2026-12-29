@@ -34,7 +34,7 @@ import org.junit.jupiter.api.Test
  * under each flavor's unit-test task (e.g. :app:testGithubDebugUnitTest).
  *
  * Note on BuildConfig: in unit tests the app module's generated BuildConfig has
- * VERSION_CODE=1 and VERSION_NAME="0.3.1" (the gradle defaults, no env override).
+ * VERSION_CODE=1 and VERSION_NAME="0.4.0" (the gradle defaults, no env override).
  * Resources are provided via a MockK [Resources] stub that returns the same English
  * strings as the real res/values/strings.xml, so the resource-backed changelog
  * builder works without Robolectric.
@@ -51,10 +51,18 @@ class HomeBannersViewModelTest {
 
     /**
      * Stub [Resources] that serves the English strings for every version entry.
-     * The 0.3.1 entry is the one that matters (BuildConfig.VERSION_NAME = "0.3.1"),
-     * but all four are stubbed so [releaseNotes] can build the full list without crashing.
+     * The 0.4.0 entry is the one that matters (BuildConfig.VERSION_NAME = "0.4.0"),
+     * but all five are stubbed so [releaseNotes] can build the full list without crashing.
      */
     private val resources: Resources = mockk {
+        every { getString(R.string.release_version_0_4_0) } returns "0.4.0"
+        every { getStringArray(R.array.release_notes_0_4_0) } returns arrayOf(
+            "Backups are safer: a Mirror no longer empties its destination when the source is empty or unreadable, and it stops after 100 deletions unless you raise the limit",
+            "Scheduled backups keep running after a failed run, and Cancel keeps the schedule",
+            "Wi-Fi only and charging only now apply to every way of starting a sync",
+            "Crash reporting is off after this update, even if you had turned it on; you can turn it back on in Settings",
+            "With App Lock on, sharing, widget setup and the Sync all shortcut ask you to unlock first",
+        )
         every { getString(R.string.release_version_0_3_1) } returns "0.3.1"
         every { getStringArray(R.array.release_notes_0_3_1) } returns arrayOf(
             "Backups now keep going when a local source (like an SD card) gets flaky or stops responding — the files that already transferred are kept, and the file that stalled is named",

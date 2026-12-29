@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.4.0] - 2026-12-29
+
 ### Privacy
 
 - Crash reporting is now off by default in every version, including the GitHub one. Tapping Skip
@@ -213,7 +217,8 @@ no prior version, it's all new.
 - Showcase site at <https://lusky3.github.io/virga/>, deployed from `gh-pages/`
   on `main` via Actions.
 
-[Unreleased]: https://github.com/lusky3/virga/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/lusky3/virga/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/lusky3/virga/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/lusky3/virga/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/lusky3/virga/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/lusky3/virga/compare/v0.1.0...v0.2.0

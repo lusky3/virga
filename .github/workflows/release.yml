@@ -235,6 +235,10 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Virga ${{ steps.version.outputs.version }}
           body_path: ${{ steps.notes.outputs.path }}
+          # Starts as a draft: the owner installs the signed APK over the
+          # previous version, then presses Publish. A rerun for the same tag
+          # updates that release and keeps its draft/published state.
+          draft: true
           generate_release_notes: true
           files: |
             app/build/outputs/apk/github/release/*.apk
