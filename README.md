@@ -211,8 +211,8 @@ into git. To provide your own:
 Tagging a commit with `vX.Y.Z` (or running the `Release` workflow manually)
 builds the per-ABI `github` release APKs (`arm64-v8a`, `armeabi-v7a`,
 `x86_64`), signs them with a keystore stored in repo secrets, generates a
-`SHA256SUMS.txt`, and publishes them as a GitHub Release with auto-generated
-notes. It also builds the signed Play bundle (`bundlePlayRelease`) and keeps it as
+`SHA256SUMS.txt`, and creates a draft GitHub Release with auto-generated
+notes, which is published by hand. It also builds the signed Play bundle (`bundlePlayRelease`) and keeps it as
 a workflow artifact for upload to the Play Console; it isn't attached to the
 release. The F-Droid build is made by F-Droid from the source. See [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
