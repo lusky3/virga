@@ -118,7 +118,7 @@ See the [Release workflow](#release) for the keystore-signing CI path.
 |---|---|---|---|---|
 | `github` | GitHub Releases (per-ABI APKs) | All files access, including the SD-card root | Sentry compiled in, off until you turn it on | Checks GitHub Releases |
 | `fdroid` | F-Droid (per-ABI APKs) | All files access, including the SD-card root | None: Sentry is not compiled in | None |
-| `play` | Google Play (AAB) | Folders you pick with Android's folder picker (SAF); no all-files access | Sentry compiled in, off until you turn it on | None |
+| `play` | Google Play (AAB) | Folders you pick with Android's folder picker (SAF); no all-files access | Sentry compiled in, off until you turn it on | Google Play's in-app update prompt |
 
 ABI splits produce per-ABI APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) for the
 `github` and `fdroid` flavors. There is no universal APK, because each ABI's
@@ -130,8 +130,12 @@ not in the Play build.
 
 rclone needs real filesystem paths, which `content://` SAF URIs cannot provide.
 
-- **GitHub and F-Droid:** the app asks for `MANAGE_EXTERNAL_STORAGE` (All files
-  access), which lets it sync any folder including the SD-card root.
+- **GitHub and F-Droid:** on Android 11 and later the app asks for
+  `MANAGE_EXTERNAL_STORAGE` (All files access), which lets it sync any folder
+  including the SD-card root. On Android 8 to 10 that setting doesn't exist, so
+  the app asks for the older storage permission instead. With it, Upload
+  mirrors on a real folder work, while Move and Download mirrors need a folder
+  chosen with the folder picker.
 - **Google Play:** the manifest strips `MANAGE_EXTERNAL_STORAGE`. You choose
   folders with Android's folder picker, and Virga copies them through a staging
   area before and after rclone runs. Syncing the whole SD-card root needs the

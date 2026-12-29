@@ -3,12 +3,15 @@ rclone engine, which is bundled in the app.
 
 Features:
 
-* One-way (upload/download) and two-way (bisync) synchronization
+* One-way (upload/download) and two-way (bisync) synchronization. Two-way,
+  Move and Preview need a folder on the phone's storage, not one chosen with
+  the folder picker
 * Scheduled background sync with Wi-Fi-only, charging and quiet-hours settings
 * Per-task bandwidth limits, separately for Wi-Fi and mobile data
 * Sign in to Google Drive, OneDrive and Dropbox, add other rclone providers, or
   import an existing rclone.conf from desktop
-* Preview changes before a run; Mirror and Move ask before they can delete files
+* Preview changes before a run, and a warning and confirmation before Mirror
+  or Move can delete files
 * Credentials stored encrypted at rest using the Android Keystore
 * Material 3 design with dynamic color and dark mode
 
@@ -16,7 +19,8 @@ Storage access: the GitHub and F-Droid versions can sync the whole of shared
 storage, including the microSD card root, once you grant the "All files access"
 permission, because rclone works on real filesystem paths. The Google Play
 version does not use that permission: it syncs the folders you choose with
-Android's folder picker.
+Android's folder picker. On Android 8 to 10, where "All files access" doesn't
+exist, the GitHub and F-Droid versions ask for the older storage permission.
 
 Privacy: Virga has no account and no server of its own, and sends your data only
 to the cloud providers you configure. The F-Droid version contains no
