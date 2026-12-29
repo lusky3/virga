@@ -34,6 +34,5 @@ PR whenever the visual system changes.
 
 ## Project reality (don't forget)
 
-Virga is **pre-production** (see root `CLAUDE.md` → "Project Status"): no released users, so DB schema changes can bump
-the version and rely on destructive migration — wiping app data between edits is acceptable. Don't spend effort on
-backward-compatible Room migrations unless convenient.
+Virga is **pre-1.0 but published** (see root `CLAUDE.md` → "Project Status"): `v0.1.0` and `v0.3.1` have shipped, and
+the database still wipes on a schema version bump. Write a real Room `Migration` for any schema change that ships.

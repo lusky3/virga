@@ -1,1 +1,1 @@
-Sync local and SD-card storage to the cloud with rclone.
+Back up and sync your phone's folders to the cloud with rclone.

@@ -2,11 +2,11 @@
 
 ## Project Status
 
-- **Pre-production / not released.** There are no real users and no published data.
-- DB schema changes do **not** need clean Room migrations or backward compatibility.
-  It's fine to bump the version and rely on destructive migration (wiping app data
-  between edits is acceptable). Write a real `Migration` only when convenient, not
-  out of necessity.
+- **Pre-1.0, but published.** GitHub releases `v0.1.0` and `v0.3.1` exist, so people may have
+  real tasks and remotes on their phones.
+- The database still falls back to destructive migration (`DatabaseModule`), so a schema
+  version bump wipes tasks, remotes and history on update. Write a real `Migration` for any
+  schema change that ships in a release.
 
 ## Build, CI & code style (virga-specific)
 
@@ -18,7 +18,7 @@ build.)
   `:app:compileGithubDebugKotlin` / `:app:assembleGithubDebug` (and `…Fdroid…` / `…Play…`); the bare
   `compileDebug` is ambiguous across the flavors and lets flavor-specific breakage slip through.
   (`github` is the FOSS-equivalent default; `fdroid` compile-excludes Sentry for zero telemetry;
-  `play` stages through SAF. `foss` was split into `github` + `fdroid` in #69 — `…Foss…` tasks are gone.)
+  `play` has no all-files access and stages through SAF. `foss` was split into `github` + `fdroid` in #69 — `…Foss…` tasks are gone.)
 - **DI changes surface under a Hilt/Dagger graph build** (`:app:hiltJavaCompileGithubDebug` +
   `:app:hiltJavaCompileFdroidDebug` + `:app:hiltJavaCompilePlayDebug` — `fdroid`'s compile-time
   Sentry exclusion gives it a distinct graph), not under `compile*Kotlin`, which skips graph

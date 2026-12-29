@@ -3,9 +3,8 @@
 > Execution plan for the vision in [`../BRAND.md`](../BRAND.md) + [`UX_VISION.md`](UX_VISION.md).
 > Sequenced so **each phase ships a coherent improvement** — not a pile of quick wins.
 >
-> **Pre-production note:** Virga has no released users (see root `CLAUDE.md` → "Project Status"). DB schema changes
-> may bump the version and rely on destructive migration; wiping app data between edits is acceptable. Do **not**
-> burn effort on backward-compatible Room migrations unless convenient.
+> **Release note:** Virga has published releases (`v0.1.0`, `v0.3.1`; see root `CLAUDE.md` → "Project Status"), and the
+> database still wipes on a schema version bump. Write a real Room `Migration` for any schema change that ships.
 
 ---
 

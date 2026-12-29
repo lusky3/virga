@@ -4,8 +4,8 @@
 and close the data-model gap. Most of this is **UI-only** — the engine already supports it.
 
 > Prereqs: Phases 0–1. Read BRAND §13 (safety rails) — destructive power ships with its mitigation.
-> Pre-production: add Room columns freely (bump `VirgaDatabase` version; destructive migration is acceptable per
-> root `CLAUDE.md`). Add a real `MIGRATION_n_n+1` only if convenient.
+> Historical plan. Room columns: bump `VirgaDatabase` version and, because releases have shipped, add a real
+> `Migration` (see root `CLAUDE.md` → "Project Status").
 
 **Key engine facts to know (verified):**
 - `core/database/.../entity/Entities.kt · SyncTaskEntity` currently persists: `direction`, `intervalMinutes`,
