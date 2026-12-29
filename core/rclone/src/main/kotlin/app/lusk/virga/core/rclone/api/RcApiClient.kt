@@ -4,6 +4,7 @@ import app.lusk.virga.core.common.error.VirgaError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -93,6 +94,8 @@ class RcApiClient(
             try {
                 httpCall.execute().use { response -> parseResponse(response) }
             } catch (e: IOException) {
+                // A call aborted by the watcher is a cancellation, not a network failure.
+                ensureActive()
                 throw VirgaError.Network("Could not reach rclone daemon: ${e.message}", e)
             } finally {
                 watcher.cancel()
