@@ -28,6 +28,8 @@ object Redaction {
         "(?i)[\"']?\\b($KEYS)\\b[\"']?\\s*[=:]\\s*(?:\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|\\S+)",
     )
 
+    private const val NO_QUOTE = '\u0000'
+
     // A key whose value is a `{...}` object (rclone's `token = {"access_token": ...}`). The
     // value is consumed by a brace scan, because a regex cannot match nested braces.
     private val BRACE_KEY = Regex("(?i)[\"']?\\b($KEYS)\\b[\"']?\\s*[=:]\\s*(?=\\{)")
@@ -47,20 +49,27 @@ object Redaction {
     /** Index just past the `}` closing the object that opens at [start], or the end if it is cut off. */
     private fun braceValueEnd(text: String, start: Int): Int {
         var depth = 0
-        var quote = '\u0000'
+        var quote = NO_QUOTE
         var i = start
         while (i < text.length) {
             val c = text[i]
-            when {
-                c == '\\' && quote != '\u0000' -> i++
-                quote != '\u0000' -> if (c == quote) quote = '\u0000'
-                c == '"' || c == '\'' -> quote = c
-                c == '{' -> depth++
-                c == '}' && --depth == 0 -> return i + 1
+            if (quote != NO_QUOTE) {
+                if (c == '\\') i++ else if (c == quote) quote = NO_QUOTE
+            } else if (c == '"' || c == '\'') {
+                quote = c
+            } else {
+                depth += braceDelta(c)
+                if (depth == 0) return i + 1
             }
             i++
         }
         return text.length
+    }
+
+    private fun braceDelta(c: Char): Int = when (c) {
+        '{' -> 1
+        '}' -> -1
+        else -> 0
     }
 
     private fun redactBraceValues(text: String): String {
