@@ -365,6 +365,11 @@
         <item quantity="one">%1$d file on the destination would be permanently deleted.</item>
         <item quantity="other">%1$d files on the destination would be permanently deleted.</item>
     </plurals>
+    <plurals name="sync_preview_deletions_phone">
+        <item quantity="one">%1$d file on your phone would be permanently deleted.</item>
+        <item quantity="other">%1$d files on your phone would be permanently deleted.</item>
+    </plurals>
+    <string name="sync_preview_mirror_warning_download">This is a Mirror sync: a real run permanently deletes files on your phone that aren\'t in the cloud folder.</string>
     <string name="sync_preview_mirror_warning">This is a Mirror sync: a real run permanently deletes files on the destination that aren\'t on your phone.</string>
     <string name="sync_preview_error">Preview failed: %1$s</string>
     <string name="sync_preview_run_for_real">Run for real</string>
@@ -420,6 +425,7 @@
     <string name="sync_confirm_action">Sync now</string>
     <string name="sync_confirm_cancel">Cancel</string>
     <string name="sync_status_waiting">Waiting</string>
+    <string name="sync_task_retrying_note">Waiting to try again after an error. It will start by itself, or choose Run in the task list menu to start it now. It may still wait for a network connection.</string>
     <string name="sync_task_waiting_note">Waiting for Wi-Fi, charging or quiet hours to end. It will start by itself.</string>
     <string name="sync_tasks_msg_sync_started">Sync started</string>
     <string name="sync_tasks_msg_task_duplicated">Task duplicated</string>

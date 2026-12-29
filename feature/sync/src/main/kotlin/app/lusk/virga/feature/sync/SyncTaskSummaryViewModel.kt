@@ -34,6 +34,8 @@ data class SyncTaskSummaryUiState(
     val loading: Boolean = true,
     /** A one-off sync is queued and waiting for Wi-Fi, charging or quiet hours to end. */
     val waiting: Boolean = false,
+    /** The last try failed and the next one is queued (backoff); "Sync now" starts it at once. */
+    val retrying: Boolean = false,
 )
 
 /**
@@ -114,14 +116,15 @@ class SyncTaskSummaryViewModel @Inject constructor(
                     taskRepository.task(id),
                     historyRepository.runsForTask(id),
                     progressMonitor.progressFor(id),
-                    progressMonitor.waitingTaskIds(),
-                ) { task, runs, progress, waiting ->
+                    combine(progressMonitor.waitingTaskIds(), progressMonitor.retryingTaskIds()) { w, r -> w to r },
+                ) { task, runs, progress, (waiting, retrying) ->
                     SyncTaskSummaryUiState(
                         task = task,
                         runs = runs,
                         liveProgress = progress,
                         loading = false,
                         waiting = id in waiting,
+                        retrying = id in retrying,
                     )
                 }
             }

@@ -139,6 +139,6 @@
     <string name="about_privacy_no_analytics">— No analytics or telemetry.</string>
     <string name="about_privacy_no_ads">— No ads or trackers.</string>
     <string name="about_privacy_local">— Your credentials and files never leave your device except to the cloud services you configure.</string>
-    <string name="about_privacy_crash_optin">— Crash reporting is opt-in and off by default. The FOSS build ships without any crash-reporting backend.</string>
+    <string name="about_privacy_crash_optin">— Crash reporting is opt-in and off by default. The F-Droid version ships without any crash-reporting backend.</string>
     <string name="about_privacy_open_source">— Source is public and auditable at github.com/lusky3/virga.</string>
 </resources>

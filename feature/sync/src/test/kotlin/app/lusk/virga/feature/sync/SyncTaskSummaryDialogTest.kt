@@ -79,9 +79,11 @@ class SyncTaskSummaryDialogTest {
     private fun buildViewModel(
         checkResult: CheckResult = CheckResult(differences = 0),
         dryRunResult: DryRunResult = DryRunResult(filesToTransfer = 0, bytesToTransfer = 0, errors = 0),
+        viewedTask: SyncTask = task,
+        retrying: Set<Long> = emptySet(),
     ): SyncTaskSummaryViewModel {
         val taskRepo: SyncTaskRepository = mockk(relaxed = true) {
-            every { task(any()) } returns flowOf(task)
+            every { task(any()) } returns flowOf(viewedTask)
         }
         val historyRepo: SyncHistoryRepository = mockk(relaxed = true) {
             every { runsForTask(any()) } returns flowOf(emptyList())
@@ -90,6 +92,7 @@ class SyncTaskSummaryDialogTest {
         val monitor: SyncProgressMonitor = mockk(relaxed = true) {
             every { progressFor(any()) } returns flowOf(null)
             every { waitingTaskIds() } returns flowOf(emptySet())
+            every { retryingTaskIds() } returns flowOf(retrying)
         }
         val checkUseCase: CheckUseCase = mockk(relaxed = true) {
             every { isAvailableFor(any()) } returns true
@@ -185,6 +188,7 @@ class SyncTaskSummaryDialogTest {
             mockk(relaxed = true) {
                 every { progressFor(any()) } returns flowOf(null)
                 every { waitingTaskIds() } returns flowOf(emptySet())
+                every { retryingTaskIds() } returns kotlinx.coroutines.flow.flowOf(emptySet())
             },
             dryRunUseCase,
             checkUseCase,
@@ -233,6 +237,7 @@ class SyncTaskSummaryDialogTest {
             mockk(relaxed = true) {
                 every { progressFor(any()) } returns flowOf(null)
                 every { waitingTaskIds() } returns flowOf(emptySet())
+                every { retryingTaskIds() } returns kotlinx.coroutines.flow.flowOf(emptySet())
             },
             mockk(relaxed = true) { every { isAvailableFor(any()) } returns true },
             checkUseCase,
@@ -342,6 +347,42 @@ class SyncTaskSummaryDialogTest {
         composeRule.runOnUiThread { vm.load(1L) }
         renderAndOpenDialog(vm) { vm._dryRunResultForTest(result) }
         composeRule.runOnUiThread { vm.dismissPreview() }
+    }
+
+    @Test
+    fun previewDialog_downloadMirrorWithDeletions_composesPhoneSideCount() {
+        val download = task.copy(direction = SyncDirection.DOWNLOAD)
+        val result = DryRunResult(filesToTransfer = 1, bytesToTransfer = 8L, errors = 0, filesToDelete = 2)
+        val vm = buildViewModel(dryRunResult = result, viewedTask = download)
+        composeRule.runOnUiThread { vm.load(1L) }
+        renderAndOpenDialog(vm) { vm._dryRunResultForTest(result) }
+        composeRule.runOnUiThread { vm.dismissPreview() }
+    }
+
+    @Test
+    fun previewDialog_downloadMirror_composesPhoneSideWarning() {
+        val download = task.copy(direction = SyncDirection.DOWNLOAD)
+        val result = DryRunResult(filesToTransfer = 1, bytesToTransfer = 8L, errors = 0, mirrors = true)
+        val vm = buildViewModel(dryRunResult = result, viewedTask = download)
+        composeRule.runOnUiThread { vm.load(1L) }
+        renderAndOpenDialog(vm) { vm._dryRunResultForTest(result) }
+        composeRule.runOnUiThread { vm.dismissPreview() }
+    }
+
+    @Test
+    fun summaryScreen_showsTheRetryNote_whenTheRunIsWaitingToRetry() {
+        val vm = buildViewModel(retrying = setOf(1L))
+        composeRule.runOnUiThread { vm.load(1L) }
+        composeRule.setContent {
+            VirgaTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    SyncTaskSummaryScreen(taskId = 1L, onBack = {}, onEdit = {}, onOpenRun = {}, viewModel = vm)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.sync_task_retrying_note)).assertExists()
     }
 
     @Test

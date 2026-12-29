@@ -28,6 +28,7 @@ import java.lang.reflect.Method
  * runtime to behave correctly (Uri.parse in particular returns a stub under
  * plain JVM). Robolectric supplies the shadow implementations.
  */
+@Suppress("UNCHECKED_CAST")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ExtractUrisTest {
@@ -132,5 +133,42 @@ class ExtractUrisTest {
         val result = extractUris(activity(), intent)
 
         assertThat(result).containsExactly(uri)
+    }
+
+    @Test
+    fun `should drop null items from ACTION_SEND_MULTIPLE`() {
+        val uri = Uri.parse("content://com.example/file/1")
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf<Uri?>(null, uri, null) as ArrayList<Uri>)
+        }
+
+        assertThat(extractUris(activity(), intent)).containsExactly(uri)
+    }
+
+    @Test
+    fun `should treat a list holding only null as an empty share`() {
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf<Uri?>(null) as ArrayList<Uri>)
+        }
+
+        assertThat(extractUris(activity(), intent)).isEmpty()
+    }
+
+    @Test
+    fun `should treat a wrong-typed extra as an empty share for both actions`() {
+        val single = Intent(Intent.ACTION_SEND).apply { putExtra(Intent.EXTRA_STREAM, "not a uri") }
+        val multiple = Intent(Intent.ACTION_SEND_MULTIPLE).apply { putExtra(Intent.EXTRA_STREAM, 42) }
+
+        assertThat(extractUris(activity(), single)).isEmpty()
+        assertThat(extractUris(activity(), multiple)).isEmpty()
+    }
+
+    @Test
+    fun `should treat an unreadable extras bundle as an empty share`() {
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(Intent()))
+        }
+
+        assertThat(extractUris(activity(), intent)).isEmpty()
     }
 }

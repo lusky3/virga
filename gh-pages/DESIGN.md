@@ -52,7 +52,7 @@ Define on `:root` (light) and override the surface/text set under
 
 Brand seeds (constant in both themes):
 - `--virga-blue: #1E6FD9;`  `--virga-teal: #1FA8A0;`  `--virga-blue-dark: #0B3C7A;`
-- `--virga-error: #BA1A1A;`  `--virga-success: #2E7D32;`  `--virga-warning: #9C5E00;`
+- `--virga-error: #BA1A1A;`  `--virga-success: #2E7D32;`  `--virga-warning: #B26A00;`
 
 Light surfaces/text (define):
 - `--bg: #F7F9FC;` `--surface: #FFFFFF;` `--surface-2: #EEF3FA;`
@@ -115,7 +115,7 @@ Order and required hooks (IDs/classes used by CSS and JS — keep them exact):
      "Connect a cloud account, pick a folder, and have a working backup in under a minute — while
      every rclone capability stays one deliberate tap away."
    - `.hero__cta`: primary `<a class="btn btn--primary" href="https://github.com/lusky3/virga/releases">Get it on GitHub</a>`,
-     secondary `<a class="btn btn--secondary" href="https://github.com/lusky3/virga/wiki">Read the docs</a>`.
+     secondary `<a class="btn btn--secondary" href="https://github.com/lusky3/virga#readme">Read the docs</a>`.
    - A small honest note: "Open source · Android 8+ · Pre-release".
 
 3. `<section id="what" class="section section--intro">` — the metaphor, 2 short paragraphs:
@@ -141,8 +141,8 @@ Order and required hooks (IDs/classes used by CSS and JS — keep them exact):
 5. `<section id="privacy" class="section section--privacy">` — a stronger statement. Bullet the
    real facts (each is a `<li>`, keep it to ~5): encrypted config via Android Keystore;
    loopback-only (rclone never exposed to the network); OAuth uses PKCE and tokens stay on the
-   phone; the F-Droid/foss build ships no telemetry; crash reporting is opt-in and redacts paths,
-   remote names, and tokens. Link the privacy policy:
+   phone; the F-Droid build ships no telemetry; crash reporting is opt-in and removes tokens,
+   passwords and local file paths (remote or folder names can still appear in an error message). Link the privacy policy:
    `https://github.com/lusky3/virga/blob/main/docs/privacy-policy.md`.
 
 6. `<section id="how" class="section">` `<h2>How it works</h2>` + `<ol class="steps">` of
@@ -153,7 +153,7 @@ Order and required hooks (IDs/classes used by CSS and JS — keep them exact):
 7. `<section id="get" class="section section--cta">` — honest availability:
    "Virga is pre-release and open source. Grab the latest build from GitHub Releases, or build it
    yourself. F-Droid and Google Play are planned." Buttons: GitHub Releases (primary), Build from
-   source → `https://github.com/lusky3/virga/wiki/Building-from-Source` (secondary). Optionally a
+   source → `https://github.com/lusky3/virga#building` (secondary). Optionally a
    disabled/"coming soon" F-Droid + Play row — if shown, label them clearly as planned, not live.
 
 8. `<footer class="site-footer">` — links: GitHub repo, Wiki, Privacy policy, and a credit line:

@@ -42,11 +42,30 @@ class SyncProgressMonitor @Inject constructor(
         workManager.getWorkInfosByTagFlow(TAG_MANUAL_RUN)
             .map { infos -> waitingTaskIdsOf(infos) }
             .distinctUntilChanged()
+
+    /**
+     * Ids of tasks whose one-off sync failed and is waiting for its next try (WorkManager
+     * backoff, up to hours). A new request from the user replaces such a run.
+     */
+    fun retryingTaskIds(): Flow<Set<Long>> =
+        workManager.getWorkInfosByTagFlow(TAG_MANUAL_RUN)
+            .map { infos -> retryingTaskIdsOf(infos) }
+            .distinctUntilChanged()
 }
+
+/** True for work that already ran, failed and is queued for another try. */
+internal fun isRetryingInfo(info: WorkInfo): Boolean =
+    info.state == WorkInfo.State.ENQUEUED && info.runAttemptCount > 0
 
 /** Task ids of the [infos] that are queued and have not started. */
 internal fun waitingTaskIdsOf(infos: List<WorkInfo>): Set<Long> =
-    infos.filter { it.state == WorkInfo.State.ENQUEUED }
+    infos.filter { it.state == WorkInfo.State.ENQUEUED && !isRetryingInfo(it) }
+        .flatMap { info -> info.tags.mapNotNull { tag -> taskIdOfTag(tag) } }
+        .toSet()
+
+/** Task ids of the [infos] that failed once and are queued for another try. */
+internal fun retryingTaskIdsOf(infos: List<WorkInfo>): Set<Long> =
+    infos.filter { isRetryingInfo(it) }
         .flatMap { info -> info.tags.mapNotNull { tag -> taskIdOfTag(tag) } }
         .toSet()
 

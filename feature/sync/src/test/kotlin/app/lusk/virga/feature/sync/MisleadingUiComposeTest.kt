@@ -75,6 +75,7 @@ class MisleadingUiComposeTest {
         val monitor: SyncProgressMonitor = mockk(relaxed = true) {
             every { progressFor(any()) } returns flowOf(null)
             every { waitingTaskIds() } returns flowOf(emptySet())
+            every { retryingTaskIds() } returns kotlinx.coroutines.flow.flowOf(emptySet())
         }
         return SyncTasksViewModel(context, taskRepo, historyRepo, conflictRepo, statsRepo, scheduler, monitor)
     }

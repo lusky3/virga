@@ -51,17 +51,25 @@ class ShareReceiverActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Reads the shared streams. Another app controls the extras, so a null item, a
+     * wrong type or an unreadable bundle must never throw: they all become an empty
+     * (or shorter) share, which the screen explains.
+     */
     private fun extractUris(intent: Intent?): List<Uri> {
         if (intent == null) return emptyList()
-        return when (intent.action) {
-            Intent.ACTION_SEND -> {
-                val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                listOfNotNull(uri)
+        return try {
+            when (intent.action) {
+                Intent.ACTION_SEND ->
+                    listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+                Intent.ACTION_SEND_MULTIPLE ->
+                    IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                        .orEmpty()
+                        .filterIsInstance<Uri>()
+                else -> emptyList()
             }
-            Intent.ACTION_SEND_MULTIPLE ->
-                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                    ?: emptyList()
-            else -> emptyList()
+        } catch (_: RuntimeException) {
+            emptyList()
         }
     }
 }

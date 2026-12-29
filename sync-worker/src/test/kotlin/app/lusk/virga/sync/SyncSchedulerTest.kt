@@ -19,6 +19,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
@@ -493,6 +494,38 @@ class SyncSchedulerTest {
 
         assertThat(info.tags).contains("manualrun")
         assertThat(waitingTaskIdsOf(listOf(info))).containsExactly(213L)
+    }
+
+    @Test
+    fun theMonitorListsAQueuedFirstTryAsWaitingAndNotRetrying() {
+        startNow(task(id = 231, intervalMinutes = null, wifiOnly = true), SyncOrigin.REQUESTED)
+        val monitor = SyncProgressMonitor(context)
+
+        assertThat(runBlocking { monitor.waitingTaskIds().first() }).containsExactly(231L)
+        assertThat(runBlocking { monitor.retryingTaskIds().first() }).isEmpty()
+    }
+
+    @Test
+    fun aRunQueuedForAnotherTryIsRetryingNotWaiting() {
+        val first = startNow(task(id = 230, intervalMinutes = null), SyncOrigin.REQUESTED)
+        val retry = WorkInfo(
+            id = first.id,
+            state = WorkInfo.State.ENQUEUED,
+            tags = first.tags,
+            runAttemptCount = 2,
+        )
+
+        assertThat(retryingTaskIdsOf(listOf(retry))).containsExactly(230L)
+        assertThat(waitingTaskIdsOf(listOf(retry))).isEmpty()
+        assertThat(isRetryingInfo(first)).isFalse()
+        assertThat(retryingTaskIdsOf(listOf(first))).isEmpty()
+        val running = WorkInfo(
+            id = first.id,
+            state = WorkInfo.State.RUNNING,
+            tags = first.tags,
+            runAttemptCount = 2,
+        )
+        assertThat(isRetryingInfo(running)).isFalse()
     }
 
     @Test

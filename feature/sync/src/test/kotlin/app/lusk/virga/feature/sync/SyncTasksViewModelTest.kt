@@ -62,6 +62,7 @@ class SyncTasksViewModelTest {
     private val progressMonitor: SyncProgressMonitor = mockk(relaxed = true) {
         every { progressFor(any()) } returns flowOf(null)
         every { waitingTaskIds() } returns waitingFlow
+        every { retryingTaskIds() } returns kotlinx.coroutines.flow.flowOf(emptySet())
     }
     // Resolve the snackbar message resources to their English text so the
     // message-content assertions below stay meaningful.

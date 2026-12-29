@@ -115,7 +115,7 @@ class AboutPrivacyPostureRenderTest {
         setAboutScreen()
         composeRule
             .onNodeWithText(
-                "— Crash reporting is opt-in and off by default. The FOSS build ships" +
+                "— Crash reporting is opt-in and off by default. The F-Droid version ships" +
                     " without any crash-reporting backend.",
             )
             .performScrollTo()

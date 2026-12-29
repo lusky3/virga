@@ -21,6 +21,20 @@ class RedactionTest {
         assertThat(out).contains("access_token=<redacted>")
     }
 
+    @Test fun `secrets redacts a whole braced token value with and without spaces`() {
+        val spaced = Redaction.secrets("""token = {"access_token": "EXAMPLE_AT", "expiry": "EXAMPLE_EXP"} after""")
+        assertThat(spaced).isEqualTo("token=<redacted> after")
+        val tight = Redaction.secrets("""token={"access_token":"EXAMPLE_AT","expiry":"EXAMPLE_EXP"} after""")
+        assertThat(tight).isEqualTo("token=<redacted> after")
+    }
+
+    @Test fun `secrets redacts nested braces and a value cut off before its closing brace`() {
+        val nested = Redaction.secrets("""token: {"a": {"access_token": "EXAMPLE_AT"}, "b": "}EXAMPLE_B"} tail""")
+        assertThat(nested).isEqualTo("token=<redacted> tail")
+        val cut = Redaction.secrets("""failed token = {"access_token": "EXAMPLE_AT", "refresh_tok""")
+        assertThat(cut).isEqualTo("failed token=<redacted>")
+    }
+
     @Test fun `secrets is case-insensitive and does not leak the value`() {
         val out = Redaction.secrets("Refresh_Token=FAKE-PLACEHOLDER-XYZ")
         assertThat(out).doesNotContain("FAKE-PLACEHOLDER-XYZ")
