@@ -425,7 +425,7 @@
     <string name="sync_confirm_action">Sync now</string>
     <string name="sync_confirm_cancel">Cancel</string>
     <string name="sync_status_waiting">Waiting</string>
-    <string name="sync_task_retrying_note">The last try failed. It will try again by itself. Tap Sync now to try again right away.</string>
+    <string name="sync_task_retrying_note">Waiting to try again after an error. It will start by itself, or choose Run in the task list menu to start it now. It may still wait for a network connection.</string>
     <string name="sync_task_waiting_note">Waiting for Wi-Fi, charging or quiet hours to end. It will start by itself.</string>
     <string name="sync_tasks_msg_sync_started">Sync started</string>
     <string name="sync_tasks_msg_task_duplicated">Task duplicated</string>

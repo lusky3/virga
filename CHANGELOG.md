@@ -31,7 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A Mirror from a very large folder no longer fails at the "does the source have files" check after one minute; that check now waits up to 30 minutes, and still stops if you cancel.
-- A sync that is waiting to retry after a network error now says so, and tapping "Sync now" starts it right away instead of waiting up to 5 hours. A sync that is transferring is never interrupted by this.
+- A one-off sync that is waiting to retry after an error now says so, and choosing Run or Sync now starts it right away instead of waiting up to 5 hours (it may still wait for a network connection). A sync that is transferring is never interrupted by this.
 - The Preview warning for a Download mirror now says files are deleted on your phone, not on the cloud side.
 - A sync started by a folder change, a Wi-Fi or charging trigger, the widget, the Quick Settings tile, the "Sync all" shortcut or the notification's Retry now follows the task's own settings. A task set to Wi-Fi only no longer uploads over mobile data, and a task set to charging only waits for a charger. Automatic triggers also wait out quiet hours and start when they end, keeping all their retries for network errors. A sync that has to wait shows as "Waiting" on its task and can be cancelled there. "Sync now" and "Sync all" inside the app ask first when a task's settings aren't met, and one yes runs it once without changing the task.
 - Accessibility: in light mode the green-blue "running" text and the status icons on the Home header now have enough contrast to read. TalkBack can open a sync task from the list. In the file browser, selecting a folder with TalkBack selects it instead of opening it, and each row says whether it is selected. Unlabeled buttons, the on/off switch on each task, the hour and minute buttons and several settings switches now have clear names, and bottom sheets respect "remove animations". The sort menu marks the chosen order with a check mark.
@@ -49,7 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   existing accounts finish loading, and now shows sign-in errors, field prompts,
   and a cancel option while signing in.
 - Turning the phone sideways no longer closes the Add/Edit Cloud Account sheet or loses what you
-  typed. What you typed is kept in memory only and is never saved to the phone's storage.
+  typed. Unsaved text is kept in memory while the sheet is open; saving writes the changed fields to the app's account settings.
 - Editing an existing account no longer pre-fills fields marked sensitive.
 - Two-way sync tasks no longer fail when "Max deletes before abort" is set above 100. That limit only applies to mirror tasks, as the field already says.
 - The first-sync wizard no longer offers Two-way for a folder picked with Android's folder picker. Two-way is greyed out with a short explanation, and choosing such a folder after picking Two-way switches the direction to Upload, instead of saving a task that then refused to run.

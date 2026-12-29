@@ -381,7 +381,8 @@ private fun SummaryContent(
     onDelete: () -> Unit,
 ) {
     val latest = runs.maxByOrNull { it.startedAtEpochMs }
-    val isActive = waiting || latest?.status == SyncStatus.RUNNING || latest?.status == SyncStatus.QUEUED
+    val isActive = waiting || retrying ||
+        latest?.status == SyncStatus.RUNNING || latest?.status == SyncStatus.QUEUED
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),

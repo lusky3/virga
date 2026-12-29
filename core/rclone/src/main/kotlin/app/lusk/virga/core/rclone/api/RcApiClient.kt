@@ -1,6 +1,7 @@
 package app.lusk.virga.core.rclone.api
 
 import app.lusk.virga.core.common.error.VirgaError
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -84,7 +85,7 @@ class RcApiClient(
         coroutineScope {
             // execute() blocks and ignores coroutine cancellation: this watcher aborts the
             // HTTP call the moment the caller is cancelled.
-            val watcher = launch {
+            val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     awaitCancellation()
                 } finally {

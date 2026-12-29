@@ -67,7 +67,7 @@ internal fun SyncTaskCard(
     onOpenHistory: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val isActiveRun = waiting || latestRun?.status == SyncStatus.RUNNING ||
+    val isActiveRun = waiting || retrying || latestRun?.status == SyncStatus.RUNNING ||
         latestRun?.status == SyncStatus.QUEUED
     var overflowExpanded by remember { mutableStateOf(false) }
     val cardState = when {
