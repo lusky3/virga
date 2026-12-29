@@ -246,7 +246,7 @@ class SyncScheduler @Inject constructor(
             .setInitialDelay(startDelayMs, TimeUnit.MILLISECONDS)
             .setConstraints(task.toConstraints())
             .setInputData(workDataOf(SyncWorker.KEY_TASK_ID to task.id))
-            .setBackoffCriteria(backoff, task.backoffSeconds, TimeUnit.SECONDS)
+            .setBackoffCriteria(policy, task.backoffSeconds, TimeUnit.SECONDS)
             .build()
         workManager.enqueueUniquePeriodicWork(
             uniqueName(task.id),
