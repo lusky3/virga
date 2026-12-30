@@ -39,6 +39,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +61,6 @@ fun RemotesScreen(
     onCreateTask: (String) -> Unit = {},
     /** Account to sign in again as soon as the list is ready (set by the file browser). */
     autoReauthRemote: String? = null,
-    onAutoReauthHandled: () -> Unit = {},
     viewModel: RemotesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -83,10 +83,11 @@ fun RemotesScreen(
     val fabExpanded by remember { derivedStateOf { !listState.canScrollBackward } }
 
     // One tap from the file browser: start signing in once the account shows up in the list.
+    var autoReauthStarted by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(autoReauthRemote, state.remotes) {
-        if (autoReauthRemote != null && state.remotes.any { it.name == autoReauthRemote }) {
+        if (autoReauthRemote != null && !autoReauthStarted && state.remotes.any { it.name == autoReauthRemote }) {
+            autoReauthStarted = true
             viewModel.reauthRemote(autoReauthRemote)
-            onAutoReauthHandled()
         }
     }
 

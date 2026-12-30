@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import app.lusk.virga.core.rclone.oauth.OAuthProviders
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -492,11 +494,18 @@ class FileBrowserViewModel @Inject constructor(
      */
     private suspend fun handleLoadFailure(remote: String, e: Exception) {
         val signIn = isSignInFailure(e)
+        // Only offer "Sign in again" where the sign-in flow exists; other types keep Retry.
+        val canSignIn = signIn && remoteType(remote)?.let { type ->
+            OAuthProviders.All.any { it.type.equals(type, ignoreCase = true) }
+        } == true
         _state.update {
-            it.copy(loading = false, isRefreshing = false, error = e.toUserMessage(), signInNeeded = signIn)
+            it.copy(loading = false, isRefreshing = false, error = e.toUserMessage(), signInNeeded = canSignIn)
         }
         if (signIn) runCatching { remoteRepository.setNeedsReauth(remote, true) }
     }
+
+    private suspend fun remoteType(name: String): String? =
+        runCatching { remoteRepository.remotes.first().firstOrNull { it.name == name }?.type }.getOrNull()
 
     override fun onCleared() {
         super.onCleared()

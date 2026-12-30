@@ -119,7 +119,7 @@ class VirgaErrorTest {
 
     @Test fun `Auth toUserMessage names the remote`() {
         assertThat(VirgaError.Auth(remote = "gdrive", message = "expired").toUserMessage())
-            .isEqualTo("Virga needs you to sign in to \"gdrive\" again. Your tasks and settings are kept.")
+            .isEqualTo("Signing in to \"gdrive\" did not work. Try signing in again.")
     }
 
     @Test fun `Storage toUserMessage surfaces the carried message`() {

@@ -119,8 +119,20 @@ fun isAuthError(err: String): Boolean {
  */
 fun isSignInError(err: String): Boolean {
     val lower = err.lowercase()
-    return isAuthError(err) && "permission denied" !in lower && "access denied" !in lower && "accessdenied" !in lower
+    if (!isAuthError(err)) return false
+    // A missing token is a sign-in problem whatever else the text says.
+    if ("empty token found" in lower || "config reconnect" in lower) return true
+    // Per-file permission errors and transport failures (for example a timeout while
+    // refreshing the token, whose text still names oauth2) do not mean the sign-in lapsed.
+    return NOT_SIGN_IN_MARKERS.none { it in lower }
 }
+
+private val NOT_SIGN_IN_MARKERS = listOf(
+    "permission denied", "access denied", "accessdenied",
+    "insufficient", "sufficient permission",
+    "timeout", "timed out", "deadline exceeded", "connection reset", "connection refused",
+    "no such host", "dial tcp", "broken pipe", "temporarily", "try again", "too many requests",
+)
 
 /**
  * Classifies a finished-job error string. Transient transport failures become

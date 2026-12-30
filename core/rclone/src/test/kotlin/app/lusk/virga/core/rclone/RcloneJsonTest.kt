@@ -40,6 +40,8 @@ class RcloneJsonTest {
         assertThat(isSignInError("AccessDenied: unauthorized")).isFalse()
         assertThat(isSignInError("directory not found")).isFalse()
         assertThat(isSignInError("dial tcp: i/o timeout")).isFalse()
+        assertThat(isSignInError("oauth2: cannot fetch token: Post oauth2.googleapis.com/token: i/o timeout")).isFalse()
+        assertThat(isSignInError("Error 403: The user does not have sufficient permissions for this file")).isFalse()
     }
 
     @Test fun `isAuthError matches oauth2 marker`() {

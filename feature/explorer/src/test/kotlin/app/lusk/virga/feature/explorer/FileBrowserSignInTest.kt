@@ -29,7 +29,7 @@ class FileBrowserSignInTest {
 
     private val engine: RcloneEngine = mockk(relaxed = true)
     private val repository: RemoteRepository = mockk(relaxed = true) {
-        every { remotes } returns MutableStateFlow<List<Remote>>(emptyList())
+        every { remotes } returns MutableStateFlow(listOf(Remote("Google", "drive"), Remote("Web", "webdav")))
     }
 
     private val testDispatchers = object : DispatcherProvider {
@@ -53,6 +53,32 @@ class FileBrowserSignInTest {
 
         assertThat(vm.state.value.signInNeeded).isTrue()
         coVerify { repository.setNeedsReauth("Google", true) }
+    }
+
+    @Test
+    fun `unsupported account type keeps retry but is still flagged`() = runTest(mainDispatcher.dispatcher) {
+        coEvery { engine.listDir(any(), any()) } throws VirgaError.Rclone(message = "401 Unauthorized")
+        val vm = viewModel()
+
+        vm.selectRemote("Web")
+        advanceUntilIdle()
+
+        assertThat(vm.state.value.signInNeeded).isFalse()
+        assertThat(vm.state.value.error).isNotNull()
+        coVerify { repository.setNeedsReauth("Web", true) }
+    }
+
+    @Test
+    fun `token refresh timeout does not flag the account`() = runTest(mainDispatcher.dispatcher) {
+        coEvery { engine.listDir(any(), any()) } throws
+            VirgaError.Rclone(message = "oauth2: cannot fetch token: Post oauth2.googleapis.com/token: i/o timeout")
+        val vm = viewModel()
+
+        vm.selectRemote("Google")
+        advanceUntilIdle()
+
+        assertThat(vm.state.value.signInNeeded).isFalse()
+        coVerify(exactly = 0) { repository.setNeedsReauth(any(), any()) }
     }
 
     @Test

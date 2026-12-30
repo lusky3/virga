@@ -9,7 +9,7 @@ fun VirgaError.toUserMessage(): String = when (this) {
     is VirgaError.Network ->
         "No internet connection. Check your network and retry."
     is VirgaError.Auth ->
-        "Virga needs you to sign in to \"$remote\" again. Your tasks and settings are kept."
+        "Signing in to \"$remote\" did not work. Try signing in again."
     is VirgaError.Storage ->
         "Storage error: ${message.ifBlank { "check available space and permissions" }}"
     is VirgaError.Rclone ->
