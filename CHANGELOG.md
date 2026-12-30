@@ -6,10 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed
-
-- Virga no longer crashes on launch when updating from 0.1.0. Saved tasks, remotes and history
-  are kept. 0.3.1 and 0.4.0 have this crash.
+Nothing yet.
 
 ## [0.4.0] - 2026-12-29
 
@@ -37,6 +34,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Virga no longer crashes on launch when updating from 0.1.0. Saved tasks, remotes and history
+  are kept. 0.3.1 has this crash.
 - A Mirror from a very large folder no longer fails at the "does the source have files" check after one minute; that check now waits up to 30 minutes, and still stops if you cancel.
 - A one-off sync that is waiting to retry after an error now says so, and choosing Run or Sync now starts it right away instead of waiting up to 5 hours (it may still wait for a network connection). A sync that is transferring is never interrupted by this.
 - The Preview warning for a Download mirror now says files are deleted on your phone, not on the cloud side.
