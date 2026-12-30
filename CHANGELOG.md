@@ -12,7 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   still runs and finishes, and simply shows no notification. The progress notification also says
   "1 file" instead of "1 files".
 
-## [0.4.0] - 2026-12-29
+## [0.4.0] - 2026-12-30
 
 ### Privacy
 
