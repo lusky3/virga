@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,7 @@ fun LogViewerScreen(
     LaunchedEffect(logPath) { viewModel.load(logPath) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val resources = LocalResources.current
 
     Scaffold(
         topBar = {
@@ -66,7 +68,7 @@ fun LogViewerScreen(
                             putExtra(Intent.EXTRA_TEXT, viewModel.rawText())
                         }
                         context.startActivity(
-                            Intent.createChooser(send, context.getString(R.string.log_viewer_share)),
+                            Intent.createChooser(send, resources.getString(R.string.log_viewer_share)),
                         )
                     }) {
                         Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.log_viewer_share))

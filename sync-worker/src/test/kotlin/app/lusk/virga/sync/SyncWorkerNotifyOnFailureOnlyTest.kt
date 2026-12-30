@@ -185,6 +185,43 @@ class SyncWorkerNotifyOnFailureOnlyTest {
         assertThat(SyncNotifications.resultId(TASK_ID) in activeResultNotificationIds()).isTrue()
     }
 
+    // --- notifications refused (POST_NOTIFICATIONS denied): the sync still finishes ---
+
+    @Test
+    fun cleanSuccess_notificationsRefused_syncStillFinishesWithoutNotification() = runBlocking {
+        Shadows.shadowOf(RuntimeEnvironment.getApplication())
+            .denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val task = uploadTask()
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } returns
+            LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            kotlinx.coroutines.flow.flow { emit(progress(transferred = 3, errors = 0)) }
+
+        val result = buildWorker(prefsWith(notifyOnFailureOnly = false)).doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+        assertThat(SyncNotifications.resultId(TASK_ID) in activeResultNotificationIds()).isFalse()
+    }
+
+    @Test
+    fun notifyIfAllowed_refused_returnsFalseAndPostsNothing() {
+        Shadows.shadowOf(RuntimeEnvironment.getApplication())
+            .denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val notification = SyncNotifications(context).progress("test", null, TASK_ID)
+
+        assertThat(notifyIfAllowed(context, 5, notification)).isFalse()
+        assertThat(activeResultNotificationIds()).isEmpty()
+    }
+
+    @Test
+    fun notifyIfAllowed_granted_postsTheNotification() {
+        val notification = SyncNotifications(context).progress("test", null, TASK_ID)
+
+        assertThat(notifyIfAllowed(context, 5, notification)).isTrue()
+        assertThat(5 in activeResultNotificationIds()).isTrue()
+    }
+
     private companion object {
         const val TASK_ID = 1L
         const val RUN_ID = 99L

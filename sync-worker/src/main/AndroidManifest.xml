@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Declared here as well as in :app so this module's lint sees them; the manifest
+         merger folds the duplicates into one entry. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application>
         <!-- SEC: exported=true is required for the broadcast framework to deliver these
              actions, but all four (BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, TIMEZONE_CHANGED,

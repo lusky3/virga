@@ -6,7 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- A sync no longer depends on notifications being allowed: if you have turned them off, the sync
+  still runs and finishes, and simply shows no notification. The progress notification also says
+  "1 file" instead of "1 files".
 
 ## [0.4.0] - 2026-12-29
 
