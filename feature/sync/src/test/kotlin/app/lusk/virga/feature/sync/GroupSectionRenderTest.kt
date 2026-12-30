@@ -54,10 +54,11 @@ class GroupSectionRenderTest {
     @Test
     fun groupSection_defaultForm_showsGroupLabelField() {
         val vm = makeViewModel()
+        val form = vm.form.value
         composeRule.setContent {
             MaterialTheme {
                 Surface {
-                    GroupSection(form = vm.form.value, viewModel = vm)
+                    GroupSection(form = form, viewModel = vm)
                 }
             }
         }
@@ -67,10 +68,11 @@ class GroupSectionRenderTest {
     @Test
     fun groupSection_defaultForm_showsSortOrderField() {
         val vm = makeViewModel()
+        val form = vm.form.value
         composeRule.setContent {
             MaterialTheme {
                 Surface {
-                    GroupSection(form = vm.form.value, viewModel = vm)
+                    GroupSection(form = form, viewModel = vm)
                 }
             }
         }
@@ -81,10 +83,11 @@ class GroupSectionRenderTest {
     fun groupSection_withGroupTag_displaysTag() {
         val vm = makeViewModel()
         vm.update { it.copy(groupTag = "photos") }
+        val form = vm.form.value
         composeRule.setContent {
             MaterialTheme {
                 Surface {
-                    GroupSection(form = vm.form.value, viewModel = vm)
+                    GroupSection(form = form, viewModel = vm)
                 }
             }
         }

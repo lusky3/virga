@@ -53,10 +53,11 @@ class ConflictStrategyRenderTest {
     fun conflictStrategySection_bisync_showsConflictResolveDropdown() {
         val vm = makeViewModel()
         vm.update { it.copy(direction = SyncDirection.BISYNC) }
+        val form = vm.form.value
         composeRule.setContent {
             MaterialTheme {
                 Surface {
-                    ConflictStrategySection(form = vm.form.value, viewModel = vm)
+                    ConflictStrategySection(form = form, viewModel = vm)
                 }
             }
         }
@@ -67,10 +68,11 @@ class ConflictStrategyRenderTest {
     fun conflictStrategySection_upload_showsConflictCheckToggle() {
         val vm = makeViewModel()
         vm.update { it.copy(direction = SyncDirection.UPLOAD) }
+        val form = vm.form.value
         composeRule.setContent {
             MaterialTheme {
                 Surface {
-                    ConflictStrategySection(form = vm.form.value, viewModel = vm)
+                    ConflictStrategySection(form = form, viewModel = vm)
                 }
             }
         }

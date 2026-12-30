@@ -197,6 +197,26 @@ jobs:
           fi
           echo "OK: no MANAGE_EXTERNAL_STORAGE or watchdog specialUse FGS in $manifest"
 
+      - name: Guard — every flavor declares the dataSync type on WorkManager's foreground service
+        # The sync calls setForeground(FOREGROUND_SERVICE_TYPE_DATA_SYNC). If the merged
+        # manifest lacks foregroundServiceType=dataSync on SystemForegroundService, Android
+        # 14+ throws and the sync crashes. The declaration lives in sync-worker, so all
+        # three flavors must carry it; assert it on the merged manifests.
+        run: |
+          set -euo pipefail
+          ./gradlew --stacktrace :app:processGithubDebugManifest :app:processFdroidDebugManifest :app:processPlayDebugManifest
+          for flavor in Github Fdroid Play; do
+            manifest=$(find app/build/intermediates/merged_manifests -path "*${flavor}Debug*/AndroidManifest.xml" | sort | head -1)
+            if [ -z "$manifest" ]; then
+              echo "::error::$flavor merged manifest not found" >&2; exit 1
+            fi
+            service=$(tr -d '\n' < "$manifest" | grep -oE '<service[^>]*SystemForegroundService[^>]*>' | head -1 || true)
+            case "$service" in
+              *'foregroundServiceType="dataSync"'*) echo "OK: $flavor declares dataSync on SystemForegroundService" ;;
+              *) echo "::error::$flavor manifest lacks foregroundServiceType=dataSync on SystemForegroundService ($manifest); found: ${service:-no service entry}" >&2; exit 1 ;;
+            esac
+          done
+
       - name: Screenshot tests (Roborazzi)
         # Verifies every module's Compose screenshot goldens against the committed
         # baseline. Deterministic across machines because JvmTestConventionPlugin pins

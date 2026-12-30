@@ -39,20 +39,25 @@ internal fun Lint.configureVirgaLint() {
 }
 
 /**
- * Configures Android Lint for library modules.
+ * Lint checks that only exist when a given library is on the module's classpath
+ * (lint ignores a check id it does not know and reports it as `UnknownIssueId`, so each is
+ * configured only by the plugin or module that brings the library in).
  *
- * Pre-existing errors surfaced when enabling lintDebug across library modules are kept as
- * warnings (never disabled or hidden behind a baseline) until fixed in follow-up tasks.
- * NewApi and every other error-severity check remain hard failures.
+ * Compose UI / runtime checks: configured by `virga.android.compose`.
  */
+internal val composeLintChecks = setOf(
+    "LocalContextGetResourceValueCall",
+    "StateFlowValueCalledInComposition",
+)
+
+/** Turns the library-specific [checks] into hard failures so findings can't come back. */
+internal fun Lint.failOn(checks: Set<String>) {
+    error += checks
+}
+
+/** Configures Android Lint for library modules. NewApi and every other error check stay hard failures. */
 internal fun Lint.configureVirgaLibraryLint() {
     configureVirgaLint()
-    warning += setOf(
-        "LocalContextGetResourceValueCall",
-        "StateFlowValueCalledInComposition",
-        "MissingPermission",
-        "SpecifyForegroundServiceType",
-    )
 }
 
 /** Apply Kover so the module's unit-test coverage feeds the root project's

@@ -7,7 +7,6 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.os.Build
 import android.util.Log
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.hilt.work.HiltWorker
@@ -129,8 +128,7 @@ open class SyncWorker @AssistedInject constructor(
             val earlyStartMs = System.currentTimeMillis()
             finishFailed(historyRepository.startRun(taskId), null, msg, direction = task.direction, runStartMs = earlyStartMs, remoteName = task.remoteName, metered = metered)
             runCatching {
-                NotificationManagerCompat.from(applicationContext)
-                    .notify(SyncNotifications.resultId(taskId), notifications.error(task.name, msg, taskId))
+                notifyIfAllowed(applicationContext, SyncNotifications.resultId(taskId), notifications.error(task.name, msg, taskId))
             }
             return Result.failure()
         }
@@ -408,8 +406,7 @@ open class SyncWorker @AssistedInject constructor(
                     } else {
                         notifications.complete(task.name, last?.transferredFiles ?: 0, taskId)
                     }
-                    NotificationManagerCompat.from(applicationContext)
-                        .notify(SyncNotifications.resultId(taskId), notification)
+                    notifyIfAllowed(applicationContext, SyncNotifications.resultId(taskId), notification)
                 }
             }
             // Only an error-free run proves the token is valid, so only it clears the flag
@@ -426,8 +423,7 @@ open class SyncWorker @AssistedInject constructor(
             log.line("Failed: $msg")
             finishFailed(runId, last, msg, log.path.takeIf { log.flush() }, task.direction, runStartMs, task.remoteName, metered, failedFiles, staged.stageErrorCount)
             runCatching {
-                NotificationManagerCompat.from(applicationContext)
-                    .notify(SyncNotifications.resultId(taskId), notifications.error(task.name, msg, taskId))
+                notifyIfAllowed(applicationContext, SyncNotifications.resultId(taskId), notifications.error(task.name, msg, taskId))
             }
             flagSignInFailure(failure, msg, task.remoteName)
             retryDecision(failure, runAttemptCount, task)

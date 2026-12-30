@@ -16,8 +16,14 @@ class AndroidComposeConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) = with(target) {
         pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
 
-        extensions.findByType<LibraryExtension>()?.apply { buildFeatures.compose = true }
-        extensions.findByType<ApplicationExtension>()?.apply { buildFeatures.compose = true }
+        extensions.findByType<LibraryExtension>()?.apply {
+            buildFeatures.compose = true
+            lint { failOn(composeLintChecks) }
+        }
+        extensions.findByType<ApplicationExtension>()?.apply {
+            buildFeatures.compose = true
+            lint { failOn(composeLintChecks) }
+        }
 
         val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
         dependencies {

@@ -4,7 +4,12 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.Manifest
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import app.lusk.virga.core.common.model.SyncProgress
 import app.lusk.virga.core.common.notification.NotificationChannelIds
 import app.lusk.virga.core.common.notification.NotificationDeepLinks
@@ -120,7 +125,9 @@ internal class SyncNotifications(private val context: Context) {
     private fun progressText(p: SyncProgress): String {
         val pct = (p.fraction * 100).toInt()
         val speed = (p.speedBytesPerSec / 1_000_000).format1() + " MB/s"
-        return context.getString(R.string.notif_sync_progress, pct, p.transferredFiles, p.totalFiles, speed)
+        return context.resources.getQuantityString(
+            R.plurals.notif_sync_progress, p.totalFiles, pct, p.transferredFiles, p.totalFiles, speed,
+        )
     }
 
     private fun Double.format1(): String = "%.1f".format(this)
@@ -150,5 +157,28 @@ internal class SyncNotifications(private val context: Context) {
         // Content-intent request codes get their own high base (offset by taskId) so
         // they never collide with the launch/cancel/retry codes above.
         private const val RC_CONTENT_BASE = 1_000_000
+    }
+}
+
+/**
+ * Posts [notification] under [id] only when the user allows notifications, and reports
+ * whether it was posted. A refused POST_NOTIFICATIONS permission (API 33+) or a
+ * [SecurityException] from the system is never an error for a sync: the run carries on
+ * and simply has no notification.
+ */
+internal fun notifyIfAllowed(context: Context, id: Int, notification: Notification): Boolean {
+    val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+    if (!granted) return false
+    val manager = NotificationManagerCompat.from(context)
+    // Below API 33 there is no runtime permission, but the user can still block the app's
+    // notifications; report that as "not posted" too.
+    if (!manager.areNotificationsEnabled()) return false
+    return try {
+        manager.notify(id, notification)
+        true
+    } catch (_: SecurityException) {
+        false
     }
 }

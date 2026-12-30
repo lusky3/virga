@@ -4,7 +4,10 @@
     <string name="notif_sync_progress_title">Syncing %1$s</string>
     <string name="notif_sync_starting">Starting…</string>
     <!-- pct • transferred/total files • speed (e.g. "42% • 3/10 files • 1.5 MB/s") -->
-    <string name="notif_sync_progress">%1$d%% • %2$d/%3$d files • %4$s</string>
+    <plurals name="notif_sync_progress">
+        <item quantity="one">%1$d%% • %2$d/%3$d file • %4$s</item>
+        <item quantity="other">%1$d%% • %2$d/%3$d files • %4$s</item>
+    </plurals>
     <string name="notif_sync_complete_title">%1$s synced</string>
     <string name="notif_sync_error_title">%1$s failed</string>
     <string name="notif_action_cancel">Cancel</string>

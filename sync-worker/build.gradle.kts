@@ -9,6 +9,10 @@ android {
     defaultConfig {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    lint {
+        // Defined by the WorkManager lint rules, which only this module has.
+        error += "SpecifyForegroundServiceType"
+    }
     // Robolectric needs the merged manifest + resources on the unit-test
     // classpath; without this the test runtime cannot find AndroidManifest.xml.
     testOptions {
