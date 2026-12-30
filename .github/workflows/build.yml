@@ -20,6 +20,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-26.04
+    # A hung Gradle otherwise holds the run for GitHub's six-hour default.
+    timeout-minutes: 60
     # The `dev` environment holds the debug-keystore + debug OAuth client-ID
     # secrets. It has no protection rules, so this doesn't gate PR builds. Fork
     # PRs don't receive the secrets — the steps below degrade gracefully and the
