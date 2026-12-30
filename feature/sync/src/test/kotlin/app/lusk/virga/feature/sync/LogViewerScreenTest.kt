@@ -27,12 +27,13 @@ class LogViewerScreenTest {
 
     @Test
     fun shareAction_launchesAChooserTitledShareLog() {
+        val viewModel = LogViewerViewModel(DefaultDispatcherProvider())
         composeRule.setContent {
             MaterialTheme {
                 LogViewerScreen(
                     logPath = "/nonexistent/EXAMPLE.log",
                     onBack = {},
-                    viewModel = LogViewerViewModel(DefaultDispatcherProvider()),
+                    viewModel = viewModel,
                 )
             }
         }
