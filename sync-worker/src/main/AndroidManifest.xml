@@ -8,6 +8,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application>
+        <!-- Same entry as in :app, repeated so this module's lint sees the dataSync type the
+             worker requests via ForegroundInfo. Identical attributes, so it merges cleanly. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
         <!-- SEC: exported=true is required for the broadcast framework to deliver these
              actions, but all four (BOOT_COMPLETED, LOCKED_BOOT_COMPLETED, TIMEZONE_CHANGED,
              TIME_SET) are protected broadcasts — only the system can send them (since API
