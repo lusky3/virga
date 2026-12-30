@@ -11,6 +11,7 @@ import app.lusk.virga.core.common.model.FileItem
 import app.lusk.virga.core.data.FileBrowserRepository
 import app.lusk.virga.core.data.RemoteFolderPickStore
 import app.lusk.virga.core.data.RemoteRepository
+import app.lusk.virga.core.data.isSignInFailure
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +52,8 @@ data class FileBrowserUiState(
     val loading: Boolean = false,
     val isRefreshing: Boolean = false,
     val error: String? = null,
+    /** The listing failed because the account's sign-in is missing or rejected. */
+    val signInNeeded: Boolean = false,
     val truncated: Boolean = false,
     val sortConfig: SortConfig = SortConfig(),
     val searchQuery: String = "",
@@ -79,7 +82,7 @@ data class FileBrowserUiState(
 @HiltViewModel
 class FileBrowserViewModel @Inject constructor(
     private val fileBrowser: FileBrowserRepository,
-    remoteRepository: RemoteRepository,
+    private val remoteRepository: RemoteRepository,
     private val dispatchers: DispatcherProvider,
     private val folderPickStore: RemoteFolderPickStore,
 ) : ViewModel() {
@@ -466,7 +469,7 @@ class FileBrowserViewModel @Inject constructor(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update {
-                it.copy(remoteName = remote, path = path, loading = !isRefresh, isRefreshing = isRefresh, error = null)
+                it.copy(remoteName = remote, path = path, loading = !isRefresh, isRefreshing = isRefresh, error = null, signInNeeded = false)
             }
             try {
                 val raw = fileBrowser.list(remote, path)
@@ -475,13 +478,24 @@ class FileBrowserViewModel @Inject constructor(
                     (if (truncated) raw.take(MAX_ENTRIES) else raw) to truncated
                 }
                 _state.update { it.copy(rawEntries = capped, loading = false, isRefreshing = false, truncated = truncated) }
-            } catch (e: VirgaError) {
-                _state.update { it.copy(loading = false, isRefreshing = false, error = e.toUserMessage()) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                _state.update { it.copy(loading = false, isRefreshing = false, error = e.toUserMessage()) }
+                handleLoadFailure(remote, e)
             }
         }
+    }
+
+    /**
+     * Shows the listing failure. A sign-in failure also flags the account so the Accounts
+     * screen offers signing in again; the screen swaps rclone's raw text for plain words.
+     * Anything else (network, "directory not found", ...) keeps the message and Retry.
+     */
+    private suspend fun handleLoadFailure(remote: String, e: Exception) {
+        val signIn = isSignInFailure(e)
+        _state.update {
+            it.copy(loading = false, isRefreshing = false, error = e.toUserMessage(), signInNeeded = signIn)
+        }
+        if (signIn) runCatching { remoteRepository.setNeedsReauth(remote, true) }
     }
 
     override fun onCleared() {

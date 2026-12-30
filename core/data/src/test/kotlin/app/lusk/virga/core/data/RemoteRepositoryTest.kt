@@ -187,6 +187,48 @@ class RemoteRepositoryTest {
         coVerify { engine.createCryptRemote("enc", "s3:bucket", "pass", "mysalt") }
     }
 
+    @Test fun `testConnectivity flags the account when the sign-in is missing`() = runTest {
+        coEvery { engine.testConnectivity("Google") } returns Result.failure(
+            VirgaError.Rclone(message = "empty token found - please run \"rclone config reconnect Google:\""),
+        )
+
+        val result = repo.testConnectivity("Google")
+
+        assertThat(result.isFailure).isTrue()
+        coVerify { remoteDao.setNeedsReauth("Google", true) }
+    }
+
+    @Test fun `testConnectivity flags the account on an Auth error`() = runTest {
+        coEvery { engine.testConnectivity("Google") } returns Result.failure(VirgaError.Auth("Google", "expired"))
+
+        repo.testConnectivity("Google")
+
+        coVerify { remoteDao.setNeedsReauth("Google", true) }
+    }
+
+    @Test fun `testConnectivity never sets or clears the flag for network failures or permission errors`() = runTest {
+        coEvery { engine.testConnectivity("a") } returns Result.failure(VirgaError.Network("i/o timeout"))
+        coEvery { engine.testConnectivity("b") } returns Result.failure(VirgaError.Rclone(message = "permission denied"))
+        coEvery { engine.testConnectivity("c") } returns Result.failure(java.util.concurrent.CancellationException("x"))
+        coEvery { engine.testConnectivity("d") } returns Result.success(Unit)
+
+        listOf("a", "b", "c", "d").forEach { repo.testConnectivity(it) }
+
+        coVerify(exactly = 0) { remoteDao.setNeedsReauth(any(), any()) }
+    }
+
+    @Test fun `signing in again updates the account in place and keeps its tasks`() = runTest {
+        coEvery { engine.updateRemote("Google", any(), any()) } returns Unit
+        coEvery { engine.listRemotes() } returns listOf(Remote("Google", "drive"))
+
+        val result = repo.updateRemote("Google", mapOf("token" to "EXAMPLE_TOKEN", "client_secret" to ""))
+
+        assertThat(result.isSuccess).isTrue()
+        coVerify(exactly = 0) { engine.deleteRemote(any()) }
+        coVerify(exactly = 0) { syncTaskDao.deleteByRemoteName(any()) }
+        coVerify(exactly = 0) { remoteDao.deleteByName(any()) }
+    }
+
     // --- exportConfig ---
 
     @Test fun `testConnectivity delegates to engine`() = runTest {

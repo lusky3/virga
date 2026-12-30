@@ -1061,7 +1061,7 @@ class AddAccountRoutingViewModelTest {
             coEvery { tokenExchanger.exchange(any(), any()) } returns
                 Result.success("""{"access_token":"EXAMPLE_TK"}""")
             coEvery { tokenExchanger.providerConfigExtras(any(), any()) } returns Result.success(emptyMap())
-            coEvery { repository.addRemote("reauth-drive", any(), any()) } coAnswers {
+            coEvery { repository.updateRemote("reauth-drive", any(), any()) } coAnswers {
                 // Simulate createRemote committing and NonCancellable refresh completing despite cancel.
                 withContext(NonCancellable) {
                     addGate.await()
@@ -1088,6 +1088,37 @@ class AddAccountRoutingViewModelTest {
 
             coVerify { repository.setNeedsReauth("reauth-drive", false) }
             assertThat(vm.uiState.value.reauthInProgress).doesNotContain("reauth-drive")
+            collector.cancel()
+        }
+
+    @Test
+    fun `signing in again updates the account in place and blanks a leftover client secret`() =
+        runTest(mainDispatcher.dispatcher) {
+            every { tokenExchanger.authorizeUrl(any()) } returns "https://accounts.example/auth"
+            coEvery { tokenExchanger.exchange(any(), any()) } returns
+                Result.success("""{"access_token":"EXAMPLE_TK"}""")
+            coEvery { tokenExchanger.providerConfigExtras(any(), any()) } returns Result.success(emptyMap())
+            coEvery { repository.updateRemote("Google", any(), any()) } returns Result.success(Unit)
+            remotesFlow.value = listOf(Remote("Google", "drive", needsReauth = false))
+            val vm = createViewModel(builtInConfig())
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.reauthRemote("Google")
+            advanceUntilIdle()
+            val pendingSlot = slot<OAuthTokenExchanger.PendingAuth>()
+            verify { tokenExchanger.authorizeUrl(capture(pendingSlot)) }
+            store.emit(OAuthResult.Success(state = pendingSlot.captured.state, code = "EXAMPLE_CODE"))
+            advanceUntilIdle()
+
+            val params = slot<Map<String, String>>()
+            coVerify { repository.updateRemote("Google", capture(params), any()) }
+            assertThat(params.captured["client_secret"]).isEqualTo("")
+            assertThat(params.captured["token"]).contains("EXAMPLE_TK")
+            // config/create would replace the whole section and drop the account's other settings.
+            coVerify(exactly = 0) { repository.addRemote(any(), any(), any(), any()) }
+            coVerify(exactly = 0) { repository.deleteRemote(any()) }
+            coVerify { repository.setNeedsReauth("Google", false) }
             collector.cancel()
         }
 }

@@ -101,12 +101,25 @@ fun isAuthError(err: String): Boolean {
         "couldn't fetch token", "failed to refresh",
         "unauthorized", "permission denied", "accessdenied", "access denied",
         "invalid_client", "revoked",
+        // An account with a blank or missing token: rclone says
+        // `empty token found - please run "rclone config reconnect NAME:"`.
+        "empty token found", "config reconnect", "no refresh token",
     )
     val httpMarkers = listOf(
         "401 unauthorized", "http 401", "status 401", "error 401", "code 401",
         "403 forbidden", "http 403", "status 403", "error 403", "code 403",
     )
     return wordMarkers.any { it in lower } || httpMarkers.any { it in lower }
+}
+
+/**
+ * Sign-in failure only. Narrower than [isAuthError]: a single unreadable file or a
+ * per-file "access denied" is not a lapsed sign-in, so those markers must not flag an
+ * account for signing in again.
+ */
+fun isSignInError(err: String): Boolean {
+    val lower = err.lowercase()
+    return isAuthError(err) && "permission denied" !in lower && "access denied" !in lower && "accessdenied" !in lower
 }
 
 /**

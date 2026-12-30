@@ -58,6 +58,9 @@ import app.lusk.virga.core.designsystem.theme.VirgaSpacing
 fun RemotesScreen(
     onOpenBrowser: (remoteName: String?) -> Unit,
     onCreateTask: (String) -> Unit = {},
+    /** Account to sign in again as soon as the list is ready (set by the file browser). */
+    autoReauthRemote: String? = null,
+    onAutoReauthHandled: () -> Unit = {},
     viewModel: RemotesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -78,6 +81,14 @@ fun RemotesScreen(
 
     val listState = rememberLazyListState()
     val fabExpanded by remember { derivedStateOf { !listState.canScrollBackward } }
+
+    // One tap from the file browser: start signing in once the account shows up in the list.
+    LaunchedEffect(autoReauthRemote, state.remotes) {
+        if (autoReauthRemote != null && state.remotes.any { it.name == autoReauthRemote }) {
+            viewModel.reauthRemote(autoReauthRemote)
+            onAutoReauthHandled()
+        }
+    }
 
     ObserveOAuthLaunchUrl(launchUrl = launchUrl, onConsumed = viewModel::onLaunchUrlConsumed)
     LaunchedEffect(state.addedRemoteName) {

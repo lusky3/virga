@@ -248,7 +248,15 @@ internal class SystemOAuthFlow(
             transient.clearSystemProgress(error.toUserMessage())
             return
         }
-        val createResult = repository.addRemote(pending.remoteName, pending.provider.type, params)
+        val createResult = if (pending.isReauth) {
+            // config/create replaces the whole section and would drop the account's other
+            // settings (root folder, scope, ...). config/update keeps them. The built-in
+            // sign-in is a public client, so blank any client_secret left over from a
+            // different key: it would make the token refresh fail.
+            repository.updateRemote(pending.remoteName, params + ("client_secret" to ""))
+        } else {
+            repository.addRemote(pending.remoteName, pending.provider.type, params)
+        }
         finalizeRemoteSave(pending, createResult, completedSessionId, epoch)
     }
 

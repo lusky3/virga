@@ -965,7 +965,4 @@ internal fun stagingTimeoutWarning(readTimeouts: Int): String? =
  * unreadable local file or a per-file "access denied" is not a lapsed sign-in, so those
  * markers must not flag the remote for re-authentication.
  */
-internal fun isSignInError(err: String): Boolean {
-    val lower = err.lowercase()
-    return isAuthError(err) && "permission denied" !in lower && "access denied" !in lower && "accessdenied" !in lower
-}
+internal fun isSignInError(err: String): Boolean = app.lusk.virga.core.rclone.isSignInError(err)

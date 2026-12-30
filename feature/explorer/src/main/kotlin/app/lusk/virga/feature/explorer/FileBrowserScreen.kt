@@ -62,6 +62,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lusk.virga.core.common.model.FileItem
 import app.lusk.virga.core.common.util.formatFileSize
@@ -87,6 +89,7 @@ fun FileBrowserScreen(
     onBack: () -> Unit,
     onNavigateToRemotes: () -> Unit = {},
     onSyncFolder: (remote: String, path: String) -> Unit = { _, _ -> },
+    onSignInAgain: (remote: String) -> Unit = {},
     pickMode: Boolean = false,
     initialRemote: String? = null,
     viewModel: FileBrowserViewModel = hiltViewModel(),
@@ -106,6 +109,11 @@ fun FileBrowserScreen(
             snackbar.showSnackbar(msg)
             viewModel.clearStatusMessage()
         }
+    }
+
+    // Coming back from signing in again: reload so the old sign-in message does not linger.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (state.signInNeeded) viewModel.retry()
     }
 
     BackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
@@ -197,6 +205,8 @@ fun FileBrowserScreen(
                             .semantics { contentDescription = loadingDesc },
                     )
                 }
+                state.signInNeeded && state.remoteName != null ->
+                    SignInNeededState(state.remoteName!!) { onSignInAgain(state.remoteName!!) }
                 state.error != null -> ErrorState(state.error!!, viewModel::retry)
                 else -> Column(Modifier.fillMaxSize()) {
                     if (state.selectionMode) {

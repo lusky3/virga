@@ -1,5 +1,6 @@
 package app.lusk.virga.feature.remotes
 
+import app.lusk.virga.core.rclone.oauth.OAuthProviders
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -141,15 +142,22 @@ internal fun RemoteCard(
                     text = { Text(stringResource(R.string.remotes_card_menu_rename)) },
                     onClick = { menuExpanded = false; onRename() },
                 )
-                if (remote.needsReauth) {
+                // Offered for every account type reauthRemote can handle, flagged or not: an
+                // account that never got a token (or lost it) is only flagged once something
+                // fails, and people need a way in before that.
+                if (supportsReauth(remote.type)) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.remotes_card_menu_reauth)) },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Filled.Warning,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                            )
+                        leadingIcon = if (remote.needsReauth) {
+                            {
+                                Icon(
+                                    Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        } else {
+                            null
                         },
                         onClick = { menuExpanded = false; onReauth() },
                     )
@@ -341,3 +349,7 @@ private fun ConnectivityStatusRow(icon: ImageVector, label: String, color: Color
         )
     }
 }
+
+/** True when [RemotesViewModel.reauthRemote] can sign in again for a remote of [type]. */
+internal fun supportsReauth(type: String): Boolean =
+    OAuthProviders.All.any { it.type.equals(type, ignoreCase = true) }

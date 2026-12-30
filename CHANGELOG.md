@@ -34,6 +34,7 @@ Nothing yet.
 
 ### Fixed
 
+- An account that has lost its sign-in (for example a Google Drive account made by 0.1.0, or one you signed out of) no longer shows rclone's raw "empty token found" text in the file browser. It now says "Virga needs you to sign in to "Name" again. Your tasks and settings are kept." with a "Sign in again" button that opens the sign-in right away. The account menu now always offers "Re-authenticate" (and "Sign out") for Google Drive, OneDrive and Dropbox accounts, Test connection and the file browser mark the account as needing sign-in when that is the reason they failed, and signing in again keeps the account's other settings instead of rebuilding it. No message tells you to delete and re-add an account any more.
 - Virga no longer crashes on launch when updating from 0.1.0. Saved tasks, remotes and history
   are kept. 0.3.1 has this crash.
 - A Mirror from a very large folder no longer fails at the "does the source have files" check after one minute; that check now waits up to 30 minutes, and still stops if you cancel.

@@ -191,6 +191,8 @@ fun VirgaNavHost(
     // its own BackHandler must win — so the exit-toast handler below stands down to
     // avoid the two competing at the home root (WS3.5).
     var syncDetailCanGoBack by remember { mutableStateOf(false) }
+    // Account the file browser asked to sign in again; the Accounts screen starts it on arrival.
+    var pendingReauth by remember { mutableStateOf<String?>(null) }
 
     val entryProvider = entryProvider {
         entry<HomeRoute> {
@@ -310,6 +312,8 @@ fun VirgaNavHost(
             RemotesScreen(
                 onOpenBrowser = { r -> navigator.navigate(BrowseRoute(r)) },
                 onCreateTask = { remoteName -> navigator.navigate(TaskEditRoute(0, prefillRemote = remoteName)) },
+                autoReauthRemote = pendingReauth,
+                onAutoReauthHandled = { pendingReauth = null },
             )
         }
         entry<BrowseRoute> { key ->
@@ -318,6 +322,10 @@ fun VirgaNavHost(
                 pickMode = key.pick,
                 onBack = dropUnlessResumed { navigator.goBack() },
                 onNavigateToRemotes = dropUnlessResumed { navigator.navigate(RemotesRoute) },
+                onSignInAgain = { remote ->
+                    pendingReauth = remote
+                    navigator.navigate(RemotesRoute)
+                },
                 onSyncFolder = { remote, path ->
                     navigator.navigate(TaskEditRoute(0, prefillRemote = remote, prefillRemotePath = path))
                 },
