@@ -15,13 +15,9 @@ import app.lusk.virga.core.database.entity.SyncRunEntity
 import app.lusk.virga.core.database.entity.SyncTaskEntity
 
 /**
- * Schema is at version 2: the app is pre-release, so the incremental v1→v7 migration
- * history (added while iterating) was collapsed into a single v1 baseline rather than
- * carried forward. v2 drops RemoteEntity.displayName and re-indexes sync_runs on
- * startedAtEpochMs (no Migration: DatabaseModule's unconditional destructive fallback
- * wipes local data on any schema change). Real [androidx.room.migration.Migration]s are
- * added once there are installs with data to preserve; until then the destructive
- * fallback (applied in all build types pre-release) handles any schema edit.
+ * Schema is at version 2. v1 shipped in v0.1.0, so every version bump needs a
+ * [androidx.room.migration.Migration] registered in DatabaseModule (see [MIGRATION_1_2]).
+ * Only downgrades fall back to wiping the database.
  */
 @Database(
     entities = [

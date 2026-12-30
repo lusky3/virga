@@ -4,9 +4,8 @@
 
 - **Pre-1.0, but published.** GitHub releases `v0.1.0` and `v0.3.1` exist, so people may have
   real tasks and remotes on their phones.
-- The database still falls back to destructive migration (`DatabaseModule`), so a schema
-  version bump wipes tasks, remotes and history on update. Write a real `Migration` for any
-  schema change that ships in a release.
+- The database only falls back to destructive migration on downgrade (`DatabaseModule`). Write a
+  real `Migration` for any schema change; without one the upgraded app crashes on launch.
 
 ## Build, CI & code style (virga-specific)
 

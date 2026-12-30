@@ -6,7 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- Virga no longer crashes on launch when updating from 0.1.0. Saved tasks, remotes and history
+  are kept. 0.3.1 and 0.4.0 have this crash.
 
 ## [0.4.0] - 2026-12-29
 
