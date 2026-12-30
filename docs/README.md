@@ -34,5 +34,5 @@ PR whenever the visual system changes.
 
 ## Project reality (don't forget)
 
-Virga is **pre-1.0 but published** (see root `CLAUDE.md` → "Project Status"): `v0.1.0` and `v0.3.1` have shipped, and
+Virga is **pre-1.0 but published** (see root `CLAUDE.md` → "Project Status"): `v0.1.0`, `v0.3.1` and `v0.4.0` have shipped, and
 the database still wipes on a schema version bump. Write a real Room `Migration` for any schema change that ships.

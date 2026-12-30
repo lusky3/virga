@@ -3,7 +3,7 @@
 > Execution plan for the vision in [`../BRAND.md`](../BRAND.md) + [`UX_VISION.md`](UX_VISION.md).
 > Sequenced so **each phase ships a coherent improvement** — not a pile of quick wins.
 >
-> **Release note:** Virga has published releases (`v0.1.0`, `v0.3.1`; see root `CLAUDE.md` → "Project Status"), and the
+> **Release note:** Virga has published releases (`v0.1.0`, `v0.3.1`, `v0.4.0`; see root `CLAUDE.md` → "Project Status"), and the
 > database still wipes on a schema version bump. Write a real Room `Migration` for any schema change that ships.
 
 ---

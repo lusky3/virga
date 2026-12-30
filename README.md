@@ -12,7 +12,7 @@ with your credentials encrypted on the device.
 
 [![Build](https://github.com/lusky3/virga/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/lusky3/virga/actions/workflows/build.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-1E6FD9.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.3.1%20·%20pre--release-FFB868.svg)](https://github.com/lusky3/virga/releases)
+[![Version](https://img.shields.io/badge/version-0.4.0%20·%20pre--release-FFB868.svg)](https://github.com/lusky3/virga/releases)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84.svg?logo=android&logoColor=white)](https://github.com/lusky3/virga)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose%20·%20Material%203-7F52FF.svg?logo=kotlin&logoColor=white)](https://github.com/lusky3/virga)
 [![Powered by rclone](https://img.shields.io/badge/powered%20by-rclone-3F87C2.svg?logo=rclone&logoColor=white)](https://rclone.org)
