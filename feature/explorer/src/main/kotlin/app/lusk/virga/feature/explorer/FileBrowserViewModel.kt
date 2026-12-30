@@ -11,6 +11,7 @@ import app.lusk.virga.core.common.model.FileItem
 import app.lusk.virga.core.data.FileBrowserRepository
 import app.lusk.virga.core.data.RemoteFolderPickStore
 import app.lusk.virga.core.data.RemoteRepository
+import app.lusk.virga.core.data.isSignInFailure
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import app.lusk.virga.core.rclone.oauth.OAuthProviders
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -51,6 +54,8 @@ data class FileBrowserUiState(
     val loading: Boolean = false,
     val isRefreshing: Boolean = false,
     val error: String? = null,
+    /** The listing failed because the account's sign-in is missing or rejected. */
+    val signInNeeded: Boolean = false,
     val truncated: Boolean = false,
     val sortConfig: SortConfig = SortConfig(),
     val searchQuery: String = "",
@@ -79,7 +84,7 @@ data class FileBrowserUiState(
 @HiltViewModel
 class FileBrowserViewModel @Inject constructor(
     private val fileBrowser: FileBrowserRepository,
-    remoteRepository: RemoteRepository,
+    private val remoteRepository: RemoteRepository,
     private val dispatchers: DispatcherProvider,
     private val folderPickStore: RemoteFolderPickStore,
 ) : ViewModel() {
@@ -466,7 +471,7 @@ class FileBrowserViewModel @Inject constructor(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update {
-                it.copy(remoteName = remote, path = path, loading = !isRefresh, isRefreshing = isRefresh, error = null)
+                it.copy(remoteName = remote, path = path, loading = !isRefresh, isRefreshing = isRefresh, error = null, signInNeeded = false)
             }
             try {
                 val raw = fileBrowser.list(remote, path)
@@ -475,14 +480,32 @@ class FileBrowserViewModel @Inject constructor(
                     (if (truncated) raw.take(MAX_ENTRIES) else raw) to truncated
                 }
                 _state.update { it.copy(rawEntries = capped, loading = false, isRefreshing = false, truncated = truncated) }
-            } catch (e: VirgaError) {
-                _state.update { it.copy(loading = false, isRefreshing = false, error = e.toUserMessage()) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                _state.update { it.copy(loading = false, isRefreshing = false, error = e.toUserMessage()) }
+                handleLoadFailure(remote, e)
             }
         }
     }
+
+    /**
+     * Shows the listing failure. A sign-in failure also flags the account so the Accounts
+     * screen offers signing in again; the screen swaps rclone's raw text for plain words.
+     * Anything else (network, "directory not found", ...) keeps the message and Retry.
+     */
+    private suspend fun handleLoadFailure(remote: String, e: Exception) {
+        val signIn = isSignInFailure(e)
+        // Only offer "Sign in again" where the sign-in flow exists; other types keep Retry.
+        val canSignIn = signIn && remoteType(remote)?.let { type ->
+            OAuthProviders.All.any { it.type.equals(type, ignoreCase = true) }
+        } == true
+        _state.update {
+            it.copy(loading = false, isRefreshing = false, error = e.toUserMessage(), signInNeeded = canSignIn)
+        }
+        if (signIn) runCatching { remoteRepository.setNeedsReauth(remote, true) }
+    }
+
+    private suspend fun remoteType(name: String): String? =
+        runCatching { remoteRepository.remotes.first().firstOrNull { it.name == name }?.type }.getOrNull()
 
     override fun onCleared() {
         super.onCleared()

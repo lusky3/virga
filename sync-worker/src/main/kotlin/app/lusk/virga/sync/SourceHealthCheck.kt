@@ -2,6 +2,7 @@ package app.lusk.virga.sync
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import app.lusk.virga.core.common.dispatchers.DispatcherProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,7 +35,7 @@ class SourceHealthCheck @Inject constructor(
         perReadTimeoutMs: Long = 5_000L,
     ): HealthResult {
         if (!treeUri.startsWith("content://")) return HealthResult.OK
-        val tree = DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
+        val tree = DocumentFile.fromTreeUri(context, treeUri.toUri())
             ?: return HealthResult.UNREADABLE
         if (!tree.canRead()) return HealthResult.UNREADABLE
         val files = firstFiles(tree, sampleSize)

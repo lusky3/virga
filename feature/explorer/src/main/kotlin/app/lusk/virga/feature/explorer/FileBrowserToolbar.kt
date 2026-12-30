@@ -286,3 +286,21 @@ internal fun ErrorState(message: String, onRetry: () -> Unit) {
         },
     )
 }
+
+/** Shown when listing failed because the account's sign-in is missing or rejected. */
+@Composable
+internal fun SignInNeededState(remoteName: String, onSignIn: () -> Unit) {
+    val message = stringResource(R.string.explorer_sign_in_needed, remoteName)
+    val errDesc = stringResource(R.string.explorer_error_label)
+    EmptyState(
+        title = message,
+        icon = Icons.Filled.Error,
+        modifier = Modifier.semantics {
+            liveRegion = LiveRegionMode.Assertive
+            contentDescription = "$errDesc $message"
+        },
+        action = {
+            TextButton(onClick = onSignIn) { Text(stringResource(R.string.explorer_btn_sign_in)) }
+        },
+    )
+}

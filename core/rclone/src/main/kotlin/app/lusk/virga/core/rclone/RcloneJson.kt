@@ -101,6 +101,9 @@ fun isAuthError(err: String): Boolean {
         "couldn't fetch token", "failed to refresh",
         "unauthorized", "permission denied", "accessdenied", "access denied",
         "invalid_client", "revoked",
+        // An account with a blank or missing token: rclone says
+        // `empty token found - please run "rclone config reconnect NAME:"`.
+        "empty token found", "config reconnect", "no refresh token",
     )
     val httpMarkers = listOf(
         "401 unauthorized", "http 401", "status 401", "error 401", "code 401",
@@ -108,6 +111,28 @@ fun isAuthError(err: String): Boolean {
     )
     return wordMarkers.any { it in lower } || httpMarkers.any { it in lower }
 }
+
+/**
+ * Sign-in failure only. Narrower than [isAuthError]: a single unreadable file or a
+ * per-file "access denied" is not a lapsed sign-in, so those markers must not flag an
+ * account for signing in again.
+ */
+fun isSignInError(err: String): Boolean {
+    val lower = err.lowercase()
+    if (!isAuthError(err)) return false
+    // A missing token is a sign-in problem whatever else the text says.
+    if ("empty token found" in lower || "config reconnect" in lower) return true
+    // Per-file permission errors and transport failures (for example a timeout while
+    // refreshing the token, whose text still names oauth2) do not mean the sign-in lapsed.
+    return NOT_SIGN_IN_MARKERS.none { it in lower }
+}
+
+private val NOT_SIGN_IN_MARKERS = listOf(
+    "permission denied", "access denied", "accessdenied",
+    "insufficient", "sufficient permission",
+    "timeout", "timed out", "deadline exceeded", "connection reset", "connection refused",
+    "no such host", "dial tcp", "broken pipe", "temporarily", "try again", "too many requests",
+)
 
 /**
  * Classifies a finished-job error string. Transient transport failures become

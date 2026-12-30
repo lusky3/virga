@@ -91,6 +91,9 @@ import kotlinx.serialization.Serializable
 ) : NavKey
 @Serializable object ConflictsRoute : NavKey
 
+/** Accounts screen that starts signing in again to [remoteName] on arrival. */
+@Serializable data class ReauthRoute(val remoteName: String) : NavKey
+
 /** Read-only overview of a task (tapping a task row lands here, not in the editor). */
 @Serializable data class TaskSummaryRoute(val taskId: Long) : NavKey
 
@@ -191,6 +194,7 @@ fun VirgaNavHost(
     // its own BackHandler must win — so the exit-toast handler below stands down to
     // avoid the two competing at the home root (WS3.5).
     var syncDetailCanGoBack by remember { mutableStateOf(false) }
+
 
     val entryProvider = entryProvider {
         entry<HomeRoute> {
@@ -312,12 +316,21 @@ fun VirgaNavHost(
                 onCreateTask = { remoteName -> navigator.navigate(TaskEditRoute(0, prefillRemote = remoteName)) },
             )
         }
+        // Pushed on top of the file browser so going back returns to the same folder.
+        entry<ReauthRoute> { key ->
+            RemotesScreen(
+                onOpenBrowser = { r -> navigator.navigate(BrowseRoute(r)) },
+                onCreateTask = { remoteName -> navigator.navigate(TaskEditRoute(0, prefillRemote = remoteName)) },
+                autoReauthRemote = key.remoteName,
+            )
+        }
         entry<BrowseRoute> { key ->
             FileBrowserScreen(
                 initialRemote = key.remoteName,
                 pickMode = key.pick,
                 onBack = dropUnlessResumed { navigator.goBack() },
                 onNavigateToRemotes = dropUnlessResumed { navigator.navigate(RemotesRoute) },
+                onSignInAgain = { remote -> navigator.navigate(ReauthRoute(remote)) },
                 onSyncFolder = { remote, path ->
                     navigator.navigate(TaskEditRoute(0, prefillRemote = remote, prefillRemotePath = path))
                 },

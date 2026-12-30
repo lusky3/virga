@@ -2,6 +2,7 @@ package app.lusk.virga.sync
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import app.lusk.virga.core.common.dispatchers.DispatcherProvider
 import app.lusk.virga.core.common.model.SyncDirection
@@ -126,7 +127,7 @@ class LocalStaging @Inject constructor(
             stageDir.mkdirs()
 
             if (direction == SyncDirection.UPLOAD || direction == SyncDirection.BISYNC) {
-                val tree = DocumentFile.fromTreeUri(context, Uri.parse(sourcePath))
+                val tree = DocumentFile.fromTreeUri(context, sourcePath.toUri())
                 // canRead() reflects whether we still hold the persisted permission.
                 // If the tree is gone/unreadable, signal it so the worker fails
                 // rather than treating an empty stage as "source has no files".
@@ -172,7 +173,7 @@ class LocalStaging @Inject constructor(
     suspend fun writeBack(staged: StagedSource): Unit = withContext(Dispatchers.IO) {
         val cacheDir = staged.cacheDir ?: return@withContext
         val treeUri = staged.treeUriString ?: return@withContext
-        val tree = DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
+        val tree = DocumentFile.fromTreeUri(context, treeUri.toUri())
             ?: throw IOException("Can't open the destination folder — re-select it for this task.")
         val tally = CopyTally()
         copyLocalToTree(cacheDir, tree, tally)

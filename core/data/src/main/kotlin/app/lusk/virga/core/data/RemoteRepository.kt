@@ -13,6 +13,8 @@ import app.lusk.virga.core.database.entity.RemoteEntity
 import app.lusk.virga.core.rclone.RcloneEngine
 import app.lusk.virga.core.rclone.config.RcloneConfigIni
 import app.lusk.virga.core.rclone.config.RcloneConfigManager
+import app.lusk.virga.core.rclone.isSignInError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -197,7 +199,15 @@ class RemoteRepository @Inject constructor(
 
     /** Tests connectivity to [remoteName]. Returns [Result.failure] when unreachable. */
     suspend fun testConnectivity(remoteName: String): Result<Unit> =
-        engine.testConnectivity(remoteName)
+        engine.testConnectivity(remoteName).also { result ->
+            // Only a sign-in failure flags the account. A network error, timeout or
+            // cancellation never sets (or clears) the flag; a success leaves it alone too,
+            // since reading the root folder does not prove the saved token is the one tasks use.
+            val failure = result.exceptionOrNull()
+            if (failure != null && failure !is CancellationException && isSignInFailure(failure)) {
+                runCatching { setNeedsReauth(remoteName, true) }
+            }
+        }
 
     /**
      * Provides a live daemon for the duration of a daemon-mediated OAuth flow.
@@ -224,3 +234,7 @@ class RemoteRepository @Inject constructor(
     suspend fun dedupe(remoteName: String, dedupeMode: String = "skip"): Result<Unit> =
         engine.dedupe(remoteName, dedupeMode)
 }
+
+/** True when [failure] means the account's sign-in is missing or no longer accepted. */
+fun isSignInFailure(failure: Throwable): Boolean =
+    failure is VirgaError.Auth || (failure !is VirgaError.Network && isSignInError(failure.message.orEmpty()))

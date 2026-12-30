@@ -23,6 +23,27 @@ class RcloneJsonTest {
 
     // --- isAuthError ------------------------------------------------------------
 
+    @Test fun `isAuthError matches the empty token message from rclone`() {
+        val raw = "drive: failed when making oauth client: failed to create oauth client: " +
+            "empty token found - please run \"rclone config reconnect Google:\""
+        assertThat(isAuthError(raw)).isTrue()
+        assertThat(isSignInError(raw)).isTrue()
+    }
+
+    @Test fun `isAuthError matches the config reconnect hint`() {
+        assertThat(isAuthError("token expired and there's no refresh token - manually refresh with \"rclone config reconnect X:\"")).isTrue()
+        assertThat(isAuthError("please run rclone config reconnect X:")).isTrue()
+    }
+
+    @Test fun `isSignInError ignores per-file permission errors and unrelated errors`() {
+        assertThat(isSignInError("failed to open source object: permission denied")).isFalse()
+        assertThat(isSignInError("AccessDenied: unauthorized")).isFalse()
+        assertThat(isSignInError("directory not found")).isFalse()
+        assertThat(isSignInError("dial tcp: i/o timeout")).isFalse()
+        assertThat(isSignInError("oauth2: cannot fetch token: Post oauth2.googleapis.com/token: i/o timeout")).isFalse()
+        assertThat(isSignInError("Error 403: The user does not have sufficient permissions for this file")).isFalse()
+    }
+
     @Test fun `isAuthError matches oauth2 marker`() {
         assertThat(isAuthError("oauth2: cannot fetch token: 401 Unauthorized")).isTrue()
     }
