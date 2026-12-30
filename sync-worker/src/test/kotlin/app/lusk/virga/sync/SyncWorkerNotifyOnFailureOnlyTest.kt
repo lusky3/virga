@@ -70,6 +70,9 @@ class SyncWorkerNotifyOnFailureOnlyTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
+        // Robolectric does not grant runtime permissions by default; notifyIfAllowed needs this.
+        Shadows.shadowOf(RuntimeEnvironment.getApplication())
+            .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         notificationManager = context.getSystemService<NotificationManager>()!!
         // Tests reuse TASK_ID; clear any leftover result notification so presence/absence
         // assertions can't be made order-dependent by a prior test's post.
