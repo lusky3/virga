@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -78,10 +79,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Thread-safe, locale-stable formatter for modified dates. */
-private val MOD_DATE_FORMATTER: DateTimeFormatter =
+/** Formats a modified date in the current locale (read per call so a locale change applies). */
+private fun formatModDate(epochMs: Long): String =
     DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
         .withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochMilli(epochMs))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -306,7 +308,8 @@ fun FileBrowserScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pendingFile by remember { mutableStateOf<File?>(null) }
-    val transferFailedMsg = context.getString(R.string.explorer_transfer_failed)
+    val transferFailedMsg = stringResource(R.string.explorer_transfer_failed)
+    val resources = LocalResources.current
     val launchers = rememberTransferLaunchers(
         onSaveUri = { destUri ->
             pendingFile?.let { src ->
@@ -339,7 +342,7 @@ fun FileBrowserScreen(
                 onOpen = { viewModel.downloadForAction(actionSheetItem, dlDir) { openFile(context, it, mimeType) } },
                 onShare = { viewModel.downloadForAction(actionSheetItem, dlDir) { shareFile(context, it, mimeType) } },
                 onSave = {
-                    val title = context.getString(R.string.explorer_save_document_title, actionSheetItem.name)
+                    val title = resources.getString(R.string.explorer_save_document_title, actionSheetItem.name)
                     viewModel.downloadForAction(actionSheetItem, dlDir) {
                         pendingFile = it; launchers.createDocument.launch(title)
                     }
@@ -498,6 +501,6 @@ private fun buildItemDescription(item: FileItem): String {
 private fun ItemSupportingText(item: FileItem) {
     val parts = mutableListOf<String>()
     if (!item.isDir && item.size >= 0) parts.add(formatFileSize(item.size))
-    item.modTimeEpochMs?.takeIf { it > 0L }?.let { parts.add(MOD_DATE_FORMATTER.format(Instant.ofEpochMilli(it))) }
+    item.modTimeEpochMs?.takeIf { it > 0L }?.let { parts.add(formatModDate(it)) }
     if (parts.isNotEmpty()) Text(parts.joinToString(" · "))
 }

@@ -89,11 +89,7 @@ class WatchdogService : Service() {
         /** Starts the watchdog. Idempotent — a second call just re-delivers onStartCommand. */
         fun start(context: Context) {
             val intent = Intent(context, WatchdogService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
 
         /** Stops the watchdog; onDestroy removes the ongoing notification. */
