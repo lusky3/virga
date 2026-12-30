@@ -208,6 +208,20 @@ class SyncWorkerNotifyOnFailureOnlyTest {
     }
 
     @Test
+    fun safBisync_failsEarlyAndPostsTheErrorNotification() = runBlocking {
+        val task = uploadTask().copy(
+            sourcePath = "content://example.test/tree/EXAMPLE",
+            direction = SyncDirection.BISYNC,
+        )
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+
+        val result = buildWorker(prefsWith(notifyOnFailureOnly = false)).doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.failure())
+        assertThat(SyncNotifications.resultId(TASK_ID) in activeResultNotificationIds()).isTrue()
+    }
+
+    @Test
     fun notifyIfAllowed_refused_returnsFalseAndPostsNothing() {
         Shadows.shadowOf(RuntimeEnvironment.getApplication())
             .denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)

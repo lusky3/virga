@@ -1,18 +1,28 @@
 package app.lusk.virga.feature.remotes
 
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.app.ActivityOptionsCompat
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -221,5 +231,60 @@ class BackendSubFormRenderTest {
     fun unknownType_doesNotRenderImportKeyButton() {
         render("drive", mutableStateMapOf())
         composeRule.onNodeWithText("Import private key from file").assertDoesNotExist()
+    }
+
+    // ── SFTP key import (picker result) ───────────────────────────────────────
+
+    /** Renders the SFTP form with a picker that immediately returns [picked]. */
+    private fun renderSftpWithPicker(values: MutableMap<String, String>, picked: Uri) {
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    dispatchResult(requestCode, picked)
+                }
+            }
+        }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                MaterialTheme { Surface { Column { BackendSubForm(type = "sftp", values = values) } } }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Import private key from file").performClick()
+    }
+
+    @Test
+    fun sftpSubForm_importReadableKey_storesItAndShowsLoadedStatus() {
+        val uri = Uri.parse("content://example.test/key")
+        val body = "EXAMPLE_KEY_BODY"
+        Shadows.shadowOf(RuntimeEnvironment.getApplication().contentResolver)
+            .registerInputStream(uri, body.byteInputStream())
+        val values = mutableStateMapOf<String, String>()
+
+        renderSftpWithPicker(values, uri)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("Key loaded (${body.length} characters)")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertThat(values["key_pem"]).isEqualTo(body)
+    }
+
+    @Test
+    fun sftpSubForm_importUnreadableKey_dropsStaleKeyAndShowsError() {
+        val values = mutableStateMapOf("key_pem" to "EXAMPLE_OLD_KEY")
+
+        renderSftpWithPicker(values, Uri.parse("content://example.test/missing"))
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("Couldn't read key file. Check the file and try again.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertThat(values.containsKey("key_pem")).isFalse()
     }
 }

@@ -171,8 +171,12 @@ internal fun notifyIfAllowed(context: Context, id: Int, notification: Notificati
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
         PackageManager.PERMISSION_GRANTED
     if (!granted) return false
+    val manager = NotificationManagerCompat.from(context)
+    // Below API 33 there is no runtime permission, but the user can still block the app's
+    // notifications; report that as "not posted" too.
+    if (!manager.areNotificationsEnabled()) return false
     return try {
-        NotificationManagerCompat.from(context).notify(id, notification)
+        manager.notify(id, notification)
         true
     } catch (_: SecurityException) {
         false
