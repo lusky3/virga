@@ -200,7 +200,7 @@ jobs:
       - name: Guard — every flavor declares the dataSync type on WorkManager's foreground service
         # The sync calls setForeground(FOREGROUND_SERVICE_TYPE_DATA_SYNC). If the merged
         # manifest lacks foregroundServiceType=dataSync on SystemForegroundService, Android
-        # 14+ throws and the sync crashes. The declaration lives in app/src/main, so all
+        # 14+ throws and the sync crashes. The declaration lives in sync-worker, so all
         # three flavors must carry it; assert it on the merged manifests.
         run: |
           set -euo pipefail

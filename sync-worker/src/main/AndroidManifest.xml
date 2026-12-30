@@ -8,8 +8,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application>
-        <!-- Same entry as in :app, repeated so this module's lint sees the dataSync type the
-             worker requests via ForegroundInfo. Identical attributes, so it merges cleanly. -->
+        <!-- The sync runs as a dataSync foreground service. WorkManager's library
+             manifest declares SystemForegroundService WITHOUT a foregroundServiceType,
+             so on API 31+ setForeground(FOREGROUND_SERVICE_TYPE_DATA_SYNC) throws
+             "foregroundServiceType 0x1 is not a subset of 0x0" and crashes the
+             process mid-sync. Declared here, next to the ForegroundInfo call, so this
+             module's lint sees it; every :app flavor inherits it through the merge
+             (checked by the CI guard on the merged manifests). Do not repeat it in
+             :app: the flags would merge as "dataSync|dataSync". -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
