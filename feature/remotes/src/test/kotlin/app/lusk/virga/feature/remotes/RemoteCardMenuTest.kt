@@ -51,4 +51,14 @@ class RemoteCardMenuTest {
         composeRule.onNodeWithText("Delete").assertIsDisplayed()
         composeRule.onNodeWithText("Re-authenticate").assertDoesNotExist()
     }
+
+    @Test
+    fun flaggedGoogleAccount_stillOffersSigningInAgain() {
+        var taps = 0
+        openMenu(Remote("Google", "drive", needsReauth = true)) { taps++ }
+
+        composeRule.onNodeWithText("Re-authenticate").assertIsDisplayed()
+        composeRule.onNodeWithText("Re-authenticate").performClick()
+        assertEquals(1, taps)
+    }
 }
