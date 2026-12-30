@@ -11,6 +11,7 @@ internal val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
         rebuildRemotes(db)
         addColumns(db)
+        backfillRunDurations(db)
         replaceRunIndexes(db)
     }
 }
@@ -63,6 +64,14 @@ private fun addColumns(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE `$table` ADD COLUMN `$name` $type")
         }
     }
+}
+
+/** History exports read the stored duration, so derive it for runs that already finished. */
+private fun backfillRunDurations(db: SupportSQLiteDatabase) {
+    db.execSQL(
+        "UPDATE `sync_runs` SET `durationMs` = MAX(0, `endedAtEpochMs` - `startedAtEpochMs`) " +
+            "WHERE `endedAtEpochMs` IS NOT NULL",
+    )
 }
 
 private fun replaceRunIndexes(db: SupportSQLiteDatabase) {

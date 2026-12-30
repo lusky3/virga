@@ -68,14 +68,21 @@ class Migration1To2Test {
 
     @Test
     fun keeps_run_history() = runTest {
-        val run = db.syncRunDao().observeForTask(TASK_ID).first().single()
+        val run = db.syncRunDao().observeForTask(TASK_ID).first().single { it.id == 1L }
 
         assertThat(run.bytesTransferred).isEqualTo(2048)
         assertThat(run.failedFiles).isEmpty()
         assertThat(run.remoteName).isEmpty()
         assertThat(run.direction).isEmpty()
-        assertThat(run.durationMs).isEqualTo(0)
         assertThat(run.metered).isFalse()
+    }
+
+    @Test
+    fun derives_duration_for_finished_runs_only() = runTest {
+        val runs = db.syncRunDao().observeForTask(TASK_ID).first().associateBy { it.id }
+
+        assertThat(runs.getValue(1).durationMs).isEqualTo(3000)
+        assertThat(runs.getValue(2).durationMs).isEqualTo(0)
     }
 
     @Test
@@ -101,8 +108,10 @@ class Migration1To2Test {
                 "60, 0, 9, 0, '', '1M', 4, 8, '16M', 0, 1, 0, 1, 1000, 0, '')",
         )
         v1.execSQL(
-            "INSERT INTO sync_runs (id, taskId, startedAtEpochMs, status, filesTransferred, " +
-                "bytesTransferred, errorCount) VALUES (1, $TASK_ID, 5000, 'SUCCESS', 2, 2048, 0)",
+            "INSERT INTO sync_runs (id, taskId, startedAtEpochMs, endedAtEpochMs, status, " +
+                "filesTransferred, bytesTransferred, errorCount) VALUES " +
+                "(1, $TASK_ID, 5000, 8000, 'SUCCESS', 2, 2048, 0), " +
+                "(2, $TASK_ID, 9000, NULL, 'RUNNING', 0, 0, 0)",
         )
         v1.execSQL(
             "INSERT INTO conflicts (id, taskId, remoteName, basePath, variant1Path, variant2Path, " +
