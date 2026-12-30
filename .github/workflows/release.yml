@@ -20,6 +20,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-26.04
+    # A hung Gradle otherwise holds the run for GitHub's six-hour default.
+    timeout-minutes: 90
     # The real upload keystore + passwords live in the `production` environment's
     # secrets (the `dev` environment holds the debug keystore under the same names).
     # Without this, RELEASE_KEYSTORE_* resolve empty and the build ships unsigned.
