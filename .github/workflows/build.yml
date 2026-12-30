@@ -204,16 +204,16 @@ jobs:
         # three flavors must carry it; assert it on the merged manifests.
         run: |
           set -euo pipefail
-          ./gradlew --stacktrace :app:processGithubDebugMainManifest :app:processFdroidDebugMainManifest :app:processPlayDebugMainManifest
+          ./gradlew --stacktrace :app:processGithubDebugManifest :app:processFdroidDebugManifest :app:processPlayDebugManifest
           for flavor in Github Fdroid Play; do
-            manifest=$(find app/build/intermediates/merged_manifest -path "*${flavor}Debug*/AndroidManifest.xml" | sort | head -1)
+            manifest=$(find app/build/intermediates/merged_manifests -path "*${flavor}Debug*/AndroidManifest.xml" | sort | head -1)
             if [ -z "$manifest" ]; then
               echo "::error::$flavor merged manifest not found" >&2; exit 1
             fi
             service=$(tr -d '\n' < "$manifest" | grep -oE '<service[^>]*SystemForegroundService[^>]*>' | head -1 || true)
             case "$service" in
               *'foregroundServiceType="dataSync"'*) echo "OK: $flavor declares dataSync on SystemForegroundService" ;;
-              *) echo "::error::$flavor manifest lacks foregroundServiceType=dataSync on SystemForegroundService ($manifest)" >&2; exit 1 ;;
+              *) echo "::error::$flavor manifest lacks foregroundServiceType=dataSync on SystemForegroundService ($manifest); found: ${service:-no service entry}" >&2; exit 1 ;;
             esac
           done
 
