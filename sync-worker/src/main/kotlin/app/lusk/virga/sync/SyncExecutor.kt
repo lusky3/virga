@@ -33,10 +33,9 @@ class SyncExecutor @Inject constructor(
      * deleted from the source. One-way only; mutually exclusive with [allowDeletes].
      * Never applies to bisync. Forbidden for SAF (`content://`) sources.
      *
-     * @param resync requests rclone's bisync `--resync` to establish the baseline
-     * listing. Required on a bisync task's first run — without it rclone aborts
-     * with "cannot find prior listing". The worker passes true until the task has
-     * a prior successful run. Ignored for non-bisync directions.
+     * @param resync rebuilds the bisync baseline (rclone `resync`, in the mode that keeps
+     * the newer file). Needed only when rclone holds no listings for the task, see
+     * [hasBisyncBaseline]. Ignored for non-bisync directions.
      */
     fun run(
         task: SyncTask,
@@ -102,6 +101,13 @@ class SyncExecutor @Inject constructor(
             )
         }
     }
+
+    /**
+     * Whether rclone still holds the bisync listings for [task]. Decided from the
+     * listings themselves, never from run history, which the user can clear.
+     */
+    fun hasBisyncBaseline(task: SyncTask): Boolean =
+        engine.hasBisyncBaseline(task.sourcePath, remoteSpec(task))
 
     /**
      * Runs a check (compare without transferring) for [task]. Only valid for non-SAF

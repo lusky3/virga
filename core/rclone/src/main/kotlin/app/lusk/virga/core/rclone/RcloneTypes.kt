@@ -132,8 +132,14 @@ data class BisyncOptions(
     /** rclone _filter key "MaxAge" (Duration, e.g. "7d"); null = unset. */
     val maxAge: String? = null,
     override val dryRun: Boolean = false,
-    /** First-run resync to establish the bisync baseline. */
+    /** Rebuild the bisync baseline (rclone `resync`). Only for a task with no listings. */
     val resync: Boolean = false,
+    /**
+     * rclone `resyncMode`, used only when [resync] is true. rclone's own default is
+     * `path1`, which lets the phone's copy win even when the cloud copy is newer and
+     * brings back files deleted on the cloud. `newer` keeps the most recently changed copy.
+     */
+    val resyncMode: String = RESYNC_NEWER,
     // WS3.1 Tier-2 options -------------------------------------------------------
     /** Rclone _config key "CheckSum": compare by hash rather than size+modtime. */
     override val checksum: Boolean = false,
@@ -168,3 +174,6 @@ data class TransferredFile(
     val name: String,
     val error: String,
 )
+
+/** The resync mode that never replaces a newer file with an older one. */
+const val RESYNC_NEWER = "newer"

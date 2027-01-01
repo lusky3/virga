@@ -87,12 +87,6 @@ class SyncHistoryRepository @Inject constructor(
 
     suspend fun pruneOlderThan(beforeEpochMs: Long) = runDao.pruneOlderThan(beforeEpochMs)
 
-    /**
-     * True once [taskId] has at least one SUCCESS run. A bisync task that has
-     * never succeeded still needs rclone's `--resync` to establish its baseline;
-     * the worker uses this to decide whether to request a resync.
-     */
-    suspend fun hasSucceeded(taskId: Long): Boolean = runDao.countSuccessful(taskId) > 0
 
     /**
      * Reconcile runs left RUNNING by a worker that died mid-run (process death /

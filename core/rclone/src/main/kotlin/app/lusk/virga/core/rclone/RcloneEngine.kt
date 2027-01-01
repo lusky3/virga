@@ -245,6 +245,13 @@ interface RcloneEngine {
         options: SyncOptions,
         stallTimeoutMs: Long = DEFAULT_STALL_TIMEOUT_MS,
     ): Flow<SyncProgress>
+    /**
+     * Whether rclone still holds the listings that a normal (non-resync) bisync of
+     * [path1] and [path2] needs. False for a first run, for changed folders or account,
+     * and whenever the listings were lost or were left unusable by a failed run.
+     */
+    fun hasBisyncBaseline(path1: String, path2: String): Boolean
+
     fun bisync(
         path1: String,
         path2: String,

@@ -198,18 +198,6 @@ class SyncHistoryRepositoryTest {
         assertThat(repo.reconcileInterruptedRuns(startedBeforeEpochMs = 5_000L)).isEqualTo(0)
     }
 
-    // --- hasSucceeded ---
-
-    @Test fun `hasSucceeded is true when the task has at least one SUCCESS run`() = runTest {
-        coEvery { runDao.countSuccessful(11L) } returns 1
-        assertThat(repo.hasSucceeded(11L)).isTrue()
-    }
-
-    @Test fun `hasSucceeded is false when the task has never succeeded`() = runTest {
-        coEvery { runDao.countSuccessful(11L) } returns 0
-        assertThat(repo.hasSucceeded(11L)).isFalse()
-    }
-
     // --- pass-through delegations ---
 
     @Test fun `pruneOlderThan delegates to the dao`() = runTest {

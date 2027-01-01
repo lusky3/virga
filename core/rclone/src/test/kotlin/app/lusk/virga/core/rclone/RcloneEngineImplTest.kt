@@ -58,6 +58,8 @@ class RcloneEngineImplTest {
         override val io get() = testDispatcher
     }
 
+    @org.junit.jupiter.api.io.TempDir lateinit var tmpDir: File
+    private val baseline by lazy { BisyncBaseline(File(tmpDir, "bisync"), File(tmpDir, "legacy")) }
     private lateinit var engine: RcloneEngineImpl
     private lateinit var fakeDaemon: RcloneDaemon
 
@@ -73,7 +75,7 @@ class RcloneEngineImplTest {
         // teardown behavior override these.
         coEvery { daemonManager.stop(any()) } returns Unit
         coEvery { configManager.persistAndCleanup() } returns Unit
-        engine = RcloneEngineImpl(daemonManager, configManager, apiClient, dispatchers)
+        engine = RcloneEngineImpl(daemonManager, configManager, apiClient, dispatchers, baseline)
         // Deterministic stall clock: +1ms per read. The stall guard uses wall-clock
         // (System.currentTimeMillis), not the test scheduler's virtual time, so without
         // this the stallTimeoutMs=0L tests race real elapsed time between polls and flake.
@@ -87,6 +89,46 @@ class RcloneEngineImplTest {
             user = "u",
             pass = "p",
         )
+    }
+
+    // --- bisync baseline / resync mode ---
+
+    private suspend fun runBisync(options: BisyncOptions): kotlinx.serialization.json.JsonObject {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "core/stats", any()) } returns buildJsonObject {}
+        coEvery { apiClient.call(any(), any(), any(), "job/status", any()) } returns
+            buildJsonObject { put("finished", true); put("success", true) }
+        coEvery { apiClient.call(any(), any(), any(), "operations/mkdir", any()) } returns buildJsonObject {}
+        val body = slot<kotlinx.serialization.json.JsonObject>()
+        coEvery { apiClient.call(any(), any(), any(), "sync/bisync", capture(body)) } returns
+            buildJsonObject { put("jobid", 7) }
+        engine.startDaemon()
+        engine.bisync("/sdcard/DCIM", "gdrive:Backup", options).test { awaitItem(); awaitComplete() }
+        return body.captured
+    }
+
+    @Test fun `bisync without resync sends no resync and uses the pair's work directory`() = runTest(testDispatcher) {
+        val body = runBisync(BisyncOptions())
+        assertThat(body.containsKey("resync")).isFalse()
+        assertThat(body.containsKey("resyncMode")).isFalse()
+        assertThat(body["workdir"]!!.jsonPrimitive.content)
+            .isEqualTo(baseline.workDir("/sdcard/DCIM", "gdrive:Backup").absolutePath)
+    }
+
+    @Test fun `bisync resync keeps the newer file instead of letting the phone win`() = runTest(testDispatcher) {
+        val body = runBisync(BisyncOptions(resync = true))
+        assertThat(body["resync"]!!.jsonPrimitive.booleanOrNull).isTrue()
+        assertThat(body["resyncMode"]!!.jsonPrimitive.content).isEqualTo("newer")
+    }
+
+    @Test fun `hasBisyncBaseline reads the listings`() {
+        assertThat(engine.hasBisyncBaseline("/sdcard/DCIM", "gdrive:Backup")).isFalse()
+        val dir = baseline.workDir("/sdcard/DCIM", "gdrive:Backup").apply { mkdirs() }
+        File(dir, "s.path1.lst").writeText("x")
+        File(dir, "s.path2.lst").writeText("x")
+        assertThat(engine.hasBisyncBaseline("/sdcard/DCIM", "gdrive:Backup")).isTrue()
     }
 
     // --- startDaemon ---
@@ -307,6 +349,21 @@ class RcloneEngineImplTest {
         coVerify { apiClient.call(any(), any(), any(), "config/create", any()) }
         coVerify { daemonManager.stop(fakeDaemon) }
         coVerify { configManager.persistAndCleanup() }
+    }
+
+    @Test fun `deleteRemote drops the bisync listings of that remote`() = runTest(testDispatcher) {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "config/delete", any()) } returns buildJsonObject {}
+        baseline.remember("/sdcard/DCIM", "gdrive:Backup")
+        val dir = baseline.workDir("/sdcard/DCIM", "gdrive:Backup")
+        File(dir, "s.path1.lst").writeText("x")
+        File(dir, "s.path2.lst").writeText("x")
+
+        engine.deleteRemote("gdrive")
+
+        assertThat(engine.hasBisyncBaseline("/sdcard/DCIM", "gdrive:Backup")).isFalse()
     }
 
     @Test fun `createRemote throws VirgaError when api throws and discards plaintext config`() = runTest(testDispatcher) {

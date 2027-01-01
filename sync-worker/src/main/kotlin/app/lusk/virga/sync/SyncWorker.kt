@@ -238,12 +238,13 @@ open class SyncWorker @AssistedInject constructor(
                 // the user sees them in ConflictsScreen. Does NOT change the sync outcome.
                 runOneWayConflictCheck(task, effectiveTask)
 
-                // A bisync task's first run needs rclone's --resync to establish
-                // the baseline listing (otherwise rclone aborts). Request it until
-                // the task has a prior successful run. The current run is still
-                // RUNNING here, so it doesn't count itself.
+                // A two-way task needs a baseline, the listings rclone wrote after its
+                // last good run. Only if they are missing (first run, changed folders
+                // or account, lost or unusable listings) is one rebuilt, and then in the
+                // mode that keeps the newer file. Run history is never consulted: it can
+                // be cleared or pruned while the baseline is still good.
                 val resync = task.direction == SyncDirection.BISYNC &&
-                    !historyRepository.hasSucceeded(taskId)
+                    !executor.hasBisyncBaseline(effectiveTask)
                 // A mirror always runs with a deletion limit (default 100) so a bad run can
                 // only remove so many files before rclone stops it.
                 val runTask = if (allowDeletes && task.direction != SyncDirection.BISYNC) {

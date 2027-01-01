@@ -62,7 +62,7 @@ class RealFolderAccessSdkTest {
             androidx.work.Configuration.Builder().build(),
         )
         coEvery { historyRepository.startRun(any()) } returns RUN_ID
-        coEvery { historyRepository.hasSucceeded(any()) } returns true
+        every { executor.hasBisyncBaseline(any()) } returns true
         coEvery { engine.listRemotes() } returns emptyList()
         coEvery { executor.run(any(), any(), any(), any(), any()) } returns flow { emit(done()) }
         // The empty-source check itself is covered elsewhere: here the source has files.
