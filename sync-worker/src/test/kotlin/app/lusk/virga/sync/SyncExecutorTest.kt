@@ -170,14 +170,14 @@ class SyncExecutorTest {
 
     @Test
     fun `resync mode keeps the newer file`() = runTest {
-        val engine = FakeEngine()
+        val engine = RecordingEngine()
         SyncExecutor(engine).run(task(SyncDirection.BISYNC), metered = false, resync = true).collect {}
         assertThat(engine.bisyncArgs!!.third.resyncMode).isEqualTo("newer")
     }
 
     @Test
     fun `hasBisyncBaseline asks the engine with the task's two paths`() {
-        val engine = FakeEngine()
+        val engine = RecordingEngine()
         engine.hasBaseline = false
         assertThat(SyncExecutor(engine).hasBisyncBaseline(task(SyncDirection.BISYNC))).isFalse()
         engine.hasBaseline = true
