@@ -84,7 +84,7 @@ class SyncWorkerNotifyOnFailureOnlyTest {
                 .build(),
         )
         coEvery { historyRepository.startRun(any()) } returns RUN_ID
-        coEvery { historyRepository.hasSucceeded(any()) } returns true
+        every { executor.hasBisyncBaseline(any()) } returns true
         coEvery { engine.listRemotes() } returns emptyList()
     }
 

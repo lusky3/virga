@@ -49,7 +49,7 @@ class RcloneEngineDownloadUploadTest {
         every { Log.w(any<String>(), any<String>(), any<Throwable>()) } returns 0
         coEvery { daemonManager.stop(any()) } returns Unit
         coEvery { configManager.persistAndCleanup() } returns Unit
-        engine = RcloneEngineImpl(daemonManager, configManager, apiClient, dispatchers)
+        engine = RcloneEngineImpl(daemonManager, configManager, apiClient, dispatchers, BisyncBaseline(java.io.File(System.getProperty("java.io.tmpdir"), "virga-bisync-test"), java.io.File(System.getProperty("java.io.tmpdir"), "virga-bisync-legacy")))
         fakeDaemon = RcloneDaemon(
             process = mockk { every { isAlive } returns true },
             port = 9999,

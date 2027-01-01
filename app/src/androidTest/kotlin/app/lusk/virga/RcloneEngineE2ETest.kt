@@ -47,7 +47,7 @@ class RcloneEngineE2ETest {
         val daemonManager = RcloneDaemonManager(context, binary, dispatchers)
         val configManager = RcloneConfigManager(context, dispatchers)
         val apiClient = RcApiClient(OkHttpClient())
-        engine = RcloneEngineImpl(daemonManager, configManager, apiClient, dispatchers)
+        engine = RcloneEngineImpl(daemonManager, configManager, apiClient, dispatchers, app.lusk.virga.core.rclone.BisyncBaseline(context))
 
         workDir = File(context.cacheDir, "rclone-e2e-${System.nanoTime()}").apply {
             deleteRecursively()
