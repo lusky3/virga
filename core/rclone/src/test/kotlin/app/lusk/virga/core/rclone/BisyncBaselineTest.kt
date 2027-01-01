@@ -73,4 +73,31 @@ class BisyncBaselineTest {
         assertThat(BisyncBaseline.sessionName("/tmp/bt/phone", "gd:/tmp/bt/rem/My-Docs.v2"))
             .isEqualTo("tmp_bt_phone..gd__tmp_bt_rem_My-Docs.v2")
     }
+
+    @Test fun `trailing slashes do not change the adopted session`() {
+        writeListings(legacy, "tmp_ph..gd_Backup")
+        assertThat(baseline().exists("/tmp/ph/", "gd:Backup//")).isTrue()
+    }
+
+    @Test fun `workDir adopts earlier listings so a preview sees them`() {
+        writeListings(legacy, "tmp_ph..gd_Backup")
+        val b = baseline()
+        val dir = b.workDir("/tmp/ph", "gd:Backup")
+        assertThat(File(dir, "tmp_ph..gd_Backup" + BisyncBaseline.SUFFIX_1).isFile).isTrue()
+    }
+
+    @Test fun `forgetting a remote drops its listings so a new account starts clean`() {
+        val b = baseline()
+        b.remember("/a", "old:x")
+        writeListings(b.workDir("/a", "old:x"), "s")
+        b.remember("/b", "keep:y")
+        writeListings(b.workDir("/b", "keep:y"), "s")
+        writeListings(legacy, "a..old_x")
+
+        b.forgetRemote("old")
+
+        assertThat(b.exists("/a", "old:x")).isFalse()
+        assertThat(b.exists("/b", "keep:y")).isTrue()
+        assertThat(legacy.list()).isEmpty()
+    }
 }

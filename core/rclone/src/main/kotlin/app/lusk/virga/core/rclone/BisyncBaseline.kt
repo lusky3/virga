@@ -39,16 +39,43 @@ class BisyncBaseline internal constructor(
         File(context.filesDir, ".cache/rclone/bisync"),
     )
 
-    /** The rclone `workdir` to use for [path1] and [path2]. */
-    fun workDir(path1: String, path2: String): File {
+    private fun dirFor(path1: String, path2: String): File {
         val digest = MessageDigest.getInstance("SHA-256").digest("$path1\u0000$path2".toByteArray())
         return File(baseDir, digest.take(HASH_BYTES).joinToString("") { "%02x".format(it) })
     }
 
+    /**
+     * The rclone `workdir` to use for [path1] and [path2]. Listings from an earlier version
+     * are adopted first, so every caller (a real run and a preview alike) sees them.
+     */
+    fun workDir(path1: String, path2: String): File {
+        val dir = dirFor(path1, path2)
+        if (!hasListings(dir)) adoptLegacy(path1, path2, dir)
+        return dir
+    }
+
     /** True when both listings from a finished run exist for this pair. */
-    fun exists(path1: String, path2: String): Boolean {
-        val dir = workDir(path1, path2)
-        return hasListings(dir) || adoptLegacy(path1, path2, dir)
+    fun exists(path1: String, path2: String): Boolean = hasListings(workDir(path1, path2))
+
+    /**
+     * Forget the listings of every pair whose cloud side is the remote [name]. Called when
+     * the remote is deleted so a new account given the same name cannot inherit the old
+     * account's baseline, which would read its missing files as deletions.
+     */
+    fun forgetRemote(name: String) {
+        baseDir.listFiles()?.forEach { dir ->
+            val pair = File(dir, PAIR_FILE).takeIf { it.isFile }?.readText()?.lines()?.getOrNull(1)
+            if (pair != null && pair.startsWith("$name:")) dir.deleteRecursively()
+        }
+        legacyDir.listFiles { f -> f.name.contains("..${safe("$name:")}") }?.forEach { it.delete() }
+    }
+
+    /** Record which pair a directory belongs to, for [forgetRemote]. */
+    fun remember(path1: String, path2: String) {
+        val dir = dirFor(path1, path2)
+        if (dir.isDirectory || dir.mkdirs()) {
+            runCatching { File(dir, PAIR_FILE).writeText("$path1\n$path2\n") }
+        }
     }
 
     private fun hasListings(dir: File): Boolean {
@@ -70,6 +97,7 @@ class BisyncBaseline internal constructor(
 
     internal companion object {
         private const val HASH_BYTES = 8
+        private const val PAIR_FILE = "pair.txt"
         const val SUFFIX_1 = ".path1.lst"
         const val SUFFIX_2 = ".path2.lst"
         private val UNSAFE = Regex("""[\s\\/:?*]""")
@@ -77,6 +105,7 @@ class BisyncBaseline internal constructor(
         /** rclone's bisync session name, which prefixes the listing file names. */
         fun sessionName(path1: String, path2: String): String = "${safe(path1)}..${safe(path2)}"
 
-        private fun safe(path: String): String = UNSAFE.replace(path.removePrefix("/"), "_")
+        // rclone drops trailing slashes before it builds the name, and one leading slash.
+        private fun safe(path: String): String = UNSAFE.replace(path.trimEnd('/').removePrefix("/"), "_")
     }
 }

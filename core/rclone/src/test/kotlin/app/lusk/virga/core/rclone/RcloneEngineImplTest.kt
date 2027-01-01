@@ -351,6 +351,21 @@ class RcloneEngineImplTest {
         coVerify { configManager.persistAndCleanup() }
     }
 
+    @Test fun `deleteRemote drops the bisync listings of that remote`() = runTest(testDispatcher) {
+        coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
+        coEvery { daemonManager.start(any()) } returns fakeDaemon
+        every { daemonManager.isAlive(fakeDaemon) } returns true
+        coEvery { apiClient.call(any(), any(), any(), "config/delete", any()) } returns buildJsonObject {}
+        baseline.remember("/sdcard/DCIM", "gdrive:Backup")
+        val dir = baseline.workDir("/sdcard/DCIM", "gdrive:Backup")
+        File(dir, "s.path1.lst").writeText("x")
+        File(dir, "s.path2.lst").writeText("x")
+
+        engine.deleteRemote("gdrive")
+
+        assertThat(engine.hasBisyncBaseline("/sdcard/DCIM", "gdrive:Backup")).isFalse()
+    }
+
     @Test fun `createRemote throws VirgaError when api throws and discards plaintext config`() = runTest(testDispatcher) {
         coEvery { configManager.decryptForDaemon() } returns File("/tmp/rclone.conf")
         coEvery { daemonManager.start(any()) } returns fakeDaemon

@@ -17,7 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   existing two-way tasks keep theirs when you update. When a rebuild really is needed (first run,
   a changed folder or account, or missing files), the newer copy of each file is kept instead of the
   phone's. The only thing a rebuild cannot know is what you deleted since the last sync, so such
-  files can come back once.
+  files can come back once. Deleting an account now also drops its two-way starting points, so a new
+  account with the same name starts from a clean rebuild.
 - A sync no longer depends on notifications being allowed: if you have turned them off, the sync
   still runs and finishes, and simply shows no notification. The progress notification also says
   "1 file" instead of "1 files".

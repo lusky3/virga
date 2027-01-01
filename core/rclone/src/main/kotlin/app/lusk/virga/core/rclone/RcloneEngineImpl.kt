@@ -267,6 +267,7 @@ class RcloneEngineImpl @Inject constructor(
         mutatingConfig { d ->
             rc(d, "config/delete", buildJsonObject { put("name", name) })
         }
+        bisyncBaseline.forgetRemote(name)
     }
 
     /**
@@ -508,6 +509,7 @@ class RcloneEngineImpl @Inject constructor(
                 put("path1", path1)
                 put("path2", path2)
                 put("_async", true)
+                bisyncBaseline.remember(path1, path2)
                 put("workdir", bisyncBaseline.workDir(path1, path2).absolutePath)
                 if (options.resync) {
                     put("resync", true)
