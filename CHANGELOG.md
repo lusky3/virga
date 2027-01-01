@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Crash reports now work in the GitHub and Google Play versions if you turn them on. Earlier
+  versions had the option but could not send anything. Reports show real class and method names.
+  Reporting is still off until you turn it on, and nothing else about what is sent has changed.
+  Thread dumps in a report get the same clean-up of paths as the stack trace.
 - Two-way sync no longer overwrites newer cloud files after you clear your sync history. In every
   version up to 0.4.0, tapping Clear history (or 30 days without a successful run of that task)
   made the next run of a two-way task rebuild its starting point with the phone winning: a file

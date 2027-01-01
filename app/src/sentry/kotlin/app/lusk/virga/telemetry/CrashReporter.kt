@@ -26,10 +26,13 @@ import javax.inject.Singleton
  * UI text may claim they are.
  */
 @Singleton
-class CrashReporter @Inject constructor(
-    @ApplicationContext private val context: Context,
+class CrashReporter internal constructor(
+    private val context: Context,
+    private val dsn: String,
 ) {
-    private val dsn: String = BuildConfig.SENTRY_DSN
+    /** Hilt entry point: the address is the one baked in at build time. */
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(context, BuildConfig.SENTRY_DSN)
 
     /** True only when a DSN was baked in; without one, opting in is a no-op. */
     val isAvailable: Boolean get() = dsn.isNotBlank()

@@ -3,12 +3,15 @@ package app.lusk.virga.telemetry
 import com.google.common.truth.Truth.assertThat
 import io.sentry.Breadcrumb
 import io.sentry.SentryEvent
+import io.sentry.protocol.DebugImage
+import io.sentry.protocol.DebugMeta
 import io.sentry.protocol.Device
 import io.sentry.protocol.Message
 import io.sentry.protocol.OperatingSystem
 import io.sentry.protocol.SentryException
 import io.sentry.protocol.SentryStackFrame
 import io.sentry.protocol.SentryStackTrace
+import io.sentry.protocol.SentryThread
 import io.sentry.protocol.User
 import org.junit.Test
 
@@ -87,6 +90,46 @@ class CrashEventScrubberTest {
         assertThat(out.message!!.formatted).isEqualTo("failed token=<redacted> at <path>")
         assertThat(out.exceptions!!.single().value).isEqualTo("boom password=<redacted>")
         assertThat(out.exceptions!!.single().stacktrace!!.frames!!.single().absPath).isEqualTo("<path>")
+    }
+
+    @Test
+    fun `keeps the mapping id that makes the stack trace readable`() {
+        val event = fullEvent().apply {
+            debugMeta = DebugMeta().apply {
+                images = listOf(DebugImage().apply { type = "proguard"; uuid = "EXAMPLE_MAPPING_ID" })
+            }
+        }
+
+        val image = CrashEventScrubber.scrub(event).debugMeta!!.images!!.single()
+
+        assertThat(image.type).isEqualTo("proguard")
+        assertThat(image.uuid).isEqualTo("EXAMPLE_MAPPING_ID")
+    }
+
+    @Test
+    fun `cleans frames in thread dumps the same way`() {
+        val event = SentryEvent().apply {
+            threads = listOf(
+                SentryThread(),
+                SentryThread().apply {
+                    stacktrace = SentryStackTrace(
+                        listOf(
+                            SentryStackFrame().apply {
+                                filename = "/sdcard/Docs/Foo.kt"
+                                absPath = "/storage/emulated/0/Foo.kt"
+                                vars = mapOf("a" to "EXAMPLE")
+                            },
+                        ),
+                    )
+                },
+            )
+        }
+
+        val frame = CrashEventScrubber.scrub(event).threads!![1].stacktrace!!.frames!!.single()
+
+        assertThat(frame.filename).isEqualTo("<path>")
+        assertThat(frame.absPath).isEqualTo("<path>")
+        assertThat(frame.vars).isNull()
     }
 
     @Test

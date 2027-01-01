@@ -337,6 +337,8 @@ sentry {
     // Don't let the plugin add the SDK (avoids drift with our pinned 8.43.0) and don't
     // auto-instrument bytecode — that would wrap our OkHttp / file IO and capture request
     // data, which is at odds with the opt-in privacy posture. We want symbolication only.
+    // F-Droid never talks to Sentry, not even at build time: skip it even if a token is set.
+    ignoredFlavors.set(setOf("fdroid"))
     autoInstallation { enabled.set(false) }
     tracingInstrumentation { enabled.set(false) }
 
@@ -435,6 +437,7 @@ dependencies {
     // all, so the F-Droid build carries zero telemetry code (no Tracking anti-feature).
     // auto-init is disabled in the manifest; SentryAndroid.init runs only after consent.
     "githubImplementation"(libs.sentry.android.core)
+    "testGithubImplementation"(libs.okhttp.mockwebserver)
     "playImplementation"(libs.sentry.android.core)
 
     // Glance home-screen widget + Quick Settings tile (Phase 3 WS3.6)

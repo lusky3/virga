@@ -67,6 +67,30 @@ jobs:
           IFS='.' read -r MA MI PA <<<"$core"
           echo "code=$(( ${MA:-0} * 10000 + ${MI:-0} * 100 + ${PA:-0} ))" >> "$GITHUB_OUTPUT"
 
+      # Crash reports are only useful if the build carries the Sentry address and uploads
+      # its R8 mapping. Fail here, before the slow steps and long before anything is
+      # attached to a release, rather than ship a version that can never report a crash.
+      # The secrets are read through this step's env only and are never echoed.
+      - name: Verify crash reporting secrets
+        env:
+          SENTRY_DSN_CHECK: ${{ secrets.VIRGA_SENTRY_DSN }}
+          SENTRY_TOKEN_CHECK: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SENTRY_DSN_CHECK" ]; then
+            echo "::error::Repository secret VIRGA_SENTRY_DSN is missing or empty. A release without it could never send a crash report. Add it (Sentry > project Settings > Client Keys) and rerun."
+            exit 1
+          fi
+          if ! printf '%s' "$SENTRY_DSN_CHECK" | grep -Eq '^https?://[^@/[:space:]]+@[^/[:space:]]+/[0-9]+$'; then
+            echo "::error::Repository secret VIRGA_SENTRY_DSN does not look like a Sentry address (https://KEY@HOST/PROJECT_ID). Replace it and rerun."
+            exit 1
+          fi
+          if [ -z "$SENTRY_TOKEN_CHECK" ]; then
+            echo "::error::Repository secret SENTRY_AUTH_TOKEN is missing or empty. Without it the R8 mapping is not uploaded and crash reports show scrambled class names. Add it and rerun."
+            exit 1
+          fi
+          echo "Crash reporting secrets are present."
+
       - name: Set up JDK 21
         uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
         with:
@@ -157,6 +181,11 @@ jobs:
           VIRGA_KEY_ALIAS: ${{ vars.RELEASE_KEY_ALIAS }}
           VIRGA_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           VIRGA_VERSION_NAME: ${{ steps.version.outputs.version }}
+          # Crash reporting: the address is baked into the github and play builds, and the
+          # token lets the Sentry Gradle plugin upload the R8 mapping. A failed upload or a
+          # rejected token fails the build on purpose (see README, "Crash reports").
+          VIRGA_SENTRY_DSN: ${{ secrets.VIRGA_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           VIRGA_VERSION_CODE: ${{ steps.version.outputs.code }}
         run: ./gradlew assembleGithubRelease
 
@@ -174,6 +203,11 @@ jobs:
           VIRGA_KEY_ALIAS: ${{ vars.RELEASE_KEY_ALIAS }}
           VIRGA_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           VIRGA_VERSION_NAME: ${{ steps.version.outputs.version }}
+          # Crash reporting: the address is baked into the github and play builds, and the
+          # token lets the Sentry Gradle plugin upload the R8 mapping. A failed upload or a
+          # rejected token fails the build on purpose (see README, "Crash reports").
+          VIRGA_SENTRY_DSN: ${{ secrets.VIRGA_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           VIRGA_VERSION_CODE: ${{ steps.version.outputs.code }}
         run: ./gradlew bundlePlayRelease
 
@@ -207,6 +241,20 @@ jobs:
             exit 1
           fi
           echo "OK: $aab is signed"
+
+          # The Sentry plugin stores the mapping ID in the build. If it is missing, crash
+          # reports from this build could not be made readable.
+          for apk in app/build/outputs/apk/github/release/*.apk; do
+            if ! unzip -Z1 "$apk" | grep -c 'sentry-debug-meta.properties' >/dev/null; then
+              echo "::error::$apk has no Sentry mapping ID; crash reports would be unreadable. Refusing to publish." >&2
+              exit 1
+            fi
+          done
+          if ! unzip -Z1 "$aab" | grep -c 'sentry-debug-meta.properties' >/dev/null; then
+            echo "::error::$aab has no Sentry mapping ID; crash reports would be unreadable. Refusing to publish." >&2
+            exit 1
+          fi
+          echo "OK: release artifacts carry the Sentry mapping ID"
 
       - name: Generate SHA-256 checksums
         run: |

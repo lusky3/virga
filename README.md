@@ -226,7 +226,14 @@ its passwords are secrets; the alias is non-sensitive, so it's an Actions
 | `RELEASE_KEYSTORE_PASSWORD` | secret | keystore password |
 | `RELEASE_KEY_PASSWORD` | secret | key password |
 | `RELEASE_KEY_ALIAS` | variable | key alias inside the store |
+| `VIRGA_SENTRY_DSN` | secret | Sentry address baked into the `github` and `play` builds. Required: a release fails without it |
+| `SENTRY_AUTH_TOKEN` | secret | Sentry token that uploads the R8 mapping so crash reports show real class and method names. Required: a release fails without it, and also if Sentry rejects it |
 | `OAUTH_CLIENT_ID_{GDRIVE,ONEDRIVE,DROPBOX}` | secret | OAuth client IDs (optional; leave empty to use rclone's own sign-in for that provider). OneDrive also accepts `VIRGA_OAUTH_CLIENT_ID_ONEDRIVE`, which wins if both are set |
+
+The two Sentry secrets are given only to the two build steps. The F-Droid build never uses
+them: it has no Sentry code and an empty address even if they are set. Pull request, debug and
+contributor builds need neither and send nothing. `SENTRY_ORG` and `SENTRY_PROJECT` default to
+`lusktech` and `virga`.
 
 A tag-triggered release **will not publish unsigned APKs**: after the build, a
 gate fails the run if any `*-unsigned.apk` is present, so missing or wrong
