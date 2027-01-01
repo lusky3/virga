@@ -49,6 +49,7 @@ class RcloneEngineImpl @Inject constructor(
     private val configManager: RcloneConfigManager,
     private val apiClient: RcApiClient,
     private val dispatchers: DispatcherProvider,
+    private val bisyncBaseline: BisyncBaseline,
 ) : RcloneEngine {
 
     private val lock = Mutex()
@@ -479,6 +480,9 @@ class RcloneEngineImpl @Inject constructor(
             })
         }
 
+    override fun hasBisyncBaseline(path1: String, path2: String): Boolean =
+        bisyncBaseline.exists(path1, path2)
+
     override fun bisync(
         path1: String,
         path2: String,
@@ -504,7 +508,11 @@ class RcloneEngineImpl @Inject constructor(
                 put("path1", path1)
                 put("path2", path2)
                 put("_async", true)
-                if (options.resync) put("resync", true)
+                put("workdir", bisyncBaseline.workDir(path1, path2).absolutePath)
+                if (options.resync) {
+                    put("resync", true)
+                    put("resyncMode", options.resyncMode)
+                }
                 putConfig(options)
                 putFilters(options.filters, options.minSize, options.maxSize, options.minAge, options.maxAge)
             })

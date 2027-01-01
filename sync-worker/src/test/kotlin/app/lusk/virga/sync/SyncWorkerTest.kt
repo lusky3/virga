@@ -86,7 +86,7 @@ class SyncWorkerTest {
                 .build(),
         )
         coEvery { historyRepository.startRun(any()) } returns RUN_ID
-        coEvery { historyRepository.hasSucceeded(any()) } returns true
+        every { executor.hasBisyncBaseline(any()) } returns true
         coEvery { engine.listRemotes() } returns emptyList()
         // The sample-read preflight only runs for content:// upload/bisync sources;
         // default it to healthy so existing scenarios proceed exactly as before.
@@ -241,6 +241,55 @@ class SyncWorkerTest {
             engine.releaseDaemon()
         }
         coVerify(atLeast = 2) { engine.acquireDaemon() }
+    }
+
+    private fun bisyncTask() = SyncTask(
+        id = TASK_ID,
+        name = "test",
+        sourcePath = "/sdcard/DCIM",
+        remoteName = "gdrive",
+        remotePath = "/Backup",
+        direction = SyncDirection.BISYNC,
+        intervalMinutes = null,
+    )
+
+    private suspend fun runBisyncWorker(hasBaseline: Boolean) {
+        val task = bisyncTask()
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } returns
+            LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
+        every { executor.hasBisyncBaseline(any()) } returns hasBaseline
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 1)) }
+        buildWorker().doWork()
+    }
+
+    @Test
+    fun bisync_withBaseline_noResync_evenWhenHistoryHasNoSuccess() = runBlocking {
+        // Clearing history (or pruning runs older than 30 days) leaves no SUCCESS row. That
+        // must not rebuild the baseline: rclone's default resync lets the phone overwrite
+        // newer cloud files. The decision comes from the listings, not from history.
+        runBisyncWorker(hasBaseline = true)
+        coVerify { executor.run(any(), any(), any(), any(), false) }
+    }
+
+    @Test
+    fun bisync_withoutBaseline_requestsResync() = runBlocking {
+        runBisyncWorker(hasBaseline = false)
+        coVerify { executor.run(any(), any(), any(), any(), true) }
+    }
+
+    @Test
+    fun uploadTask_neverRequestsResync() = runBlocking {
+        val task = task(direction = SyncDirection.UPLOAD)
+        coEvery { taskRepository.getTask(TASK_ID) } returns task
+        coEvery { staging.prepare(any(), any(), any()) } returns
+            LocalStaging.StagedSource(localPath = task.sourcePath, isStaged = false)
+        every { executor.hasBisyncBaseline(any()) } returns false
+        coEvery { executor.run(any(), any(), any(), any(), any()) } returns
+            flow { emit(progress(transferred = 1)) }
+        buildWorker().doWork()
+        coVerify { executor.run(any(), any(), any(), any(), false) }
     }
 
     @Test

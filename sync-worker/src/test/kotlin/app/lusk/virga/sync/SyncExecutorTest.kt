@@ -34,6 +34,9 @@ class SyncExecutorTest {
             return flowOf(SyncProgress(100, 100, 0.0, 2, 2, null, 0))
         }
 
+        var hasBaseline = true
+        override fun hasBisyncBaseline(path1: String, path2: String) = hasBaseline
+
         override fun bisync(
             path1: String,
             path2: String,
@@ -163,6 +166,22 @@ class SyncExecutorTest {
         val engine = RecordingEngine()
         SyncExecutor(engine).run(task(SyncDirection.BISYNC), metered = false, resync = true).collect {}
         assertThat(engine.bisyncArgs!!.third.resync).isTrue()
+    }
+
+    @Test
+    fun `resync mode keeps the newer file`() = runTest {
+        val engine = FakeEngine()
+        SyncExecutor(engine).run(task(SyncDirection.BISYNC), metered = false, resync = true).collect {}
+        assertThat(engine.bisyncArgs!!.third.resyncMode).isEqualTo("newer")
+    }
+
+    @Test
+    fun `hasBisyncBaseline asks the engine with the task's two paths`() {
+        val engine = FakeEngine()
+        engine.hasBaseline = false
+        assertThat(SyncExecutor(engine).hasBisyncBaseline(task(SyncDirection.BISYNC))).isFalse()
+        engine.hasBaseline = true
+        assertThat(SyncExecutor(engine).hasBisyncBaseline(task(SyncDirection.BISYNC))).isTrue()
     }
 
     @Test

@@ -8,6 +8,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Two-way sync no longer overwrites newer cloud files after you clear your sync history. In every
+  version up to 0.4.0, tapping Clear history (or 30 days without a successful run of that task)
+  made the next run of a two-way task rebuild its starting point with the phone winning: a file
+  that was newer in the cloud was replaced by the older copy on your phone, and a file you had
+  deleted in the cloud came back, with no error shown. Whether a two-way task has its starting
+  point is now decided from the files rclone keeps for it, which history does not touch, and
+  existing two-way tasks keep theirs when you update. When a rebuild really is needed (first run,
+  a changed folder or account, or missing files), the newer copy of each file is kept instead of the
+  phone's. The only thing a rebuild cannot know is what you deleted since the last sync, so such
+  files can come back once.
 - A sync no longer depends on notifications being allowed: if you have turned them off, the sync
   still runs and finishes, and simply shows no notification. The progress notification also says
   "1 file" instead of "1 files".
