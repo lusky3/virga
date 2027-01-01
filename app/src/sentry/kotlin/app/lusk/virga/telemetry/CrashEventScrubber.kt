@@ -3,27 +3,37 @@ package app.lusk.virga.telemetry
 import app.lusk.virga.core.common.util.Redaction
 import io.sentry.SentryEvent
 import io.sentry.protocol.OperatingSystem
+import io.sentry.protocol.SentryStackTrace
 
 /**
  * Cuts a crash event down to what the privacy policy lists: app version (the release),
  * Android version, error message and stack trace. Everything else the SDK attaches
  * (install ID, device model, locale, time zone, breadcrumbs, tags, extras) is dropped,
  * and the text that is kept has tokens and local/SAF paths redacted.
+ *
+ * `debugMeta` is deliberately left alone: it carries only the R8 mapping ID that Sentry
+ * uses to turn obfuscated frames back into class and method names.
  */
 internal object CrashEventScrubber {
     fun scrub(event: SentryEvent): SentryEvent {
         scrubMessage(event)
         event.exceptions?.forEach { ex ->
             ex.value = ex.value?.let(::redact)
-            // Frame paths can hold local + SAF paths; captured locals can hold anything.
-            ex.stacktrace?.frames?.forEach { f ->
-                f.filename = f.filename?.let(::redact)
-                f.absPath = f.absPath?.let(::redact)
-                f.vars = null
-            }
+            scrubFrames(ex.stacktrace)
         }
+        // Thread dumps (added to ANR events) are stack traces too: same treatment.
+        event.threads?.forEach { scrubFrames(it.stacktrace) }
         stripIdentifiers(event)
         return event
+    }
+
+    // Frame paths can hold local + SAF paths; captured locals can hold anything.
+    private fun scrubFrames(trace: SentryStackTrace?) {
+        trace?.frames?.forEach { f ->
+            f.filename = f.filename?.let(::redact)
+            f.absPath = f.absPath?.let(::redact)
+            f.vars = null
+        }
     }
 
     private fun scrubMessage(event: SentryEvent) {

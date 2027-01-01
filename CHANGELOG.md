@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Crash reports now work in the GitHub and Google Play versions if you turn them on. Earlier
+  versions had the option but could not send anything. Reports show real class and method names.
+  Reporting is still off until you turn it on, and nothing else about what is sent has changed.
+  Thread dumps in a report get the same clean-up of paths as the stack trace.
 - A sync no longer depends on notifications being allowed: if you have turned them off, the sync
   still runs and finishes, and simply shows no notification. The progress notification also says
   "1 file" instead of "1 files".
