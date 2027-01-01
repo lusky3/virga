@@ -110,10 +110,12 @@ class CrashEventScrubberTest {
     fun `cleans frames in thread dumps the same way`() {
         val event = SentryEvent().apply {
             threads = listOf(
+                SentryThread(),
                 SentryThread().apply {
                     stacktrace = SentryStackTrace(
                         listOf(
                             SentryStackFrame().apply {
+                                filename = "/sdcard/Docs/Foo.kt"
                                 absPath = "/storage/emulated/0/Foo.kt"
                                 vars = mapOf("a" to "EXAMPLE")
                             },
@@ -123,8 +125,9 @@ class CrashEventScrubberTest {
             )
         }
 
-        val frame = CrashEventScrubber.scrub(event).threads!!.single().stacktrace!!.frames!!.single()
+        val frame = CrashEventScrubber.scrub(event).threads!![1].stacktrace!!.frames!!.single()
 
+        assertThat(frame.filename).isEqualTo("<path>")
         assertThat(frame.absPath).isEqualTo("<path>")
         assertThat(frame.vars).isNull()
     }

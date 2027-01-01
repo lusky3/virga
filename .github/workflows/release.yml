@@ -245,12 +245,12 @@ jobs:
           # The Sentry plugin stores the mapping ID in the build. If it is missing, crash
           # reports from this build could not be made readable.
           for apk in app/build/outputs/apk/github/release/*.apk; do
-            if ! unzip -l "$apk" | grep -q 'sentry-debug-meta.properties'; then
+            if ! unzip -Z1 "$apk" | grep -c 'sentry-debug-meta.properties' >/dev/null; then
               echo "::error::$apk has no Sentry mapping ID; crash reports would be unreadable. Refusing to publish." >&2
               exit 1
             fi
           done
-          if ! unzip -l "$aab" | grep -q 'sentry-debug-meta.properties'; then
+          if ! unzip -Z1 "$aab" | grep -c 'sentry-debug-meta.properties' >/dev/null; then
             echo "::error::$aab has no Sentry mapping ID; crash reports would be unreadable. Refusing to publish." >&2
             exit 1
           fi
